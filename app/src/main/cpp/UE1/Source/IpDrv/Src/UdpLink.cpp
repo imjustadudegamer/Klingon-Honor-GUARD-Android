@@ -201,12 +201,16 @@ static void KhgNormalizeClientBeaconText( CHAR* Text, INT Size )
 		*TokenEnd = 0;
 	}
 	char* Colon = strrchr( Token, ':' );
-	if( !Colon || !Colon[1] )
+	const char* Port = NULL;
+	if( Colon && Colon[1] )
+		Port = Colon + 1;
+	else if( appStrchr( Token, '/' ) || appStrchr( Token, '.' ) )
+		Port = "7777";   // GetAddressURL on this build is ip/map, with no port
+	else
 	{
 		if( TokenEnd ) *TokenEnd = Saved;
-		return;
+		return;          // already a numeric port
 	}
-	const char* Port = Colon + 1;
 	for( const char* P = Port; *P; ++P )
 	{
 		if( *P < '0' || *P > '9' )
@@ -492,11 +496,19 @@ void AUdpLink::execSendText( FFrame& Stack, BYTE*& Result )
 
 	// Instrument the LAN beacon wire format on both Android and Linux. This is
 	// intentionally unconditional: discovery failures need the actual payload.
+	CHAR OutPayload[240];
+	const char* Payload = Str;
+	if( !appStricmp( GetClass()->GetName(), "UdpBeacon" ) )
+	{
+		appStrncpy( OutPayload, Str, ARRAY_COUNT(OutPayload) - 1 );
+		KhgNormalizeClientBeaconText( OutPayload, ARRAY_COUNT(OutPayload) );
+		Payload = OutPayload;
+	}
 	if( appStrstr( GetClass()->GetName(), "Beacon" ) || appStrstr( GetClass()->GetName(), "ClientBeacon" ) )
 		debugf( NAME_Log, "[KHGNet] SendText class=%s to=%u:%i payload='%s'",
-			GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Str );
+			GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Payload );
 
-	INT Len = appStrlen( Str );
+	INT Len = appStrlen( Payload );
 	if( Len <= 0 || Addr.Port == 0 )
 	{
 		*(DWORD*)Result = 0;
@@ -505,7 +517,7 @@ void AUdpLink::execSendText( FFrame& Stack, BYTE*& Result )
 
 	INT Sent;
 	if( Addr.Addr == 0xffffffffu )
-		Sent = KhgSendBroadcast( Fd, (INT)Addr.Port, Str, Len );
+		Sent = KhgSendBroadcast( Fd, (INT)Addr.Port, Payload, Len );
 	else
 	{
 		sockaddr_in To;
@@ -513,7 +525,7 @@ void AUdpLink::execSendText( FFrame& Stack, BYTE*& Result )
 		To.sin_family      = AF_INET;
 		To.sin_port        = htons( (_WORD)Addr.Port );
 		To.sin_addr.s_addr = htonl( Addr.Addr );
-		Sent = (INT)sendto( Fd, Str, Len, 0, (sockaddr*)&To, sizeof(To) );
+		Sent = (INT)sendto( Fd, Payload, Len, 0, (sockaddr*)&To, sizeof(To) );
 	}
 
 	if( Sent < 0 )
