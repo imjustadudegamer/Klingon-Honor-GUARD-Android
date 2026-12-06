@@ -1160,13 +1160,20 @@ static void AndroidDefaultHudMode( ULevel* Level, UClient* InClient )
 	if( H == GAndroidLastHud )
 		return;
 	GAndroidLastHud = H;
-	if( H->HudMode == 5 )
+	// The config/class default is 2. A restored save can still carry 0/1/5
+	// (retail/hidden HUD) even though the config now says 2; promote those to
+	// the class default. A deliberate default (e.g. 1 or 3) loaded from config
+	// is left alone because the default object matches it.
+	AHUD* Defaults = (AHUD*)H->GetClass()->GetDefaultObject();
+	const INT DefaultHudMode = Defaults ? Defaults->HudMode : 0;
+	if( DefaultHudMode == 2 && ( H->HudMode == 0 || H->HudMode == 1 || H->HudMode == 5 ) )
 		H->HudMode = 2;
 	UProperty* Dm = FindField<UProperty>( H->GetClass(), "DMHudMode" );
 	if( Dm && Dm->GetElementSize() >= (INT)sizeof(INT) )
 	{
 		INT* Value = (INT*)((BYTE*)H + Dm->Offset);
-		if( *Value == 5 )
+		INT* DefaultValue = Defaults ? (INT*)((BYTE*)Defaults + Dm->Offset) : NULL;
+		if( DefaultValue && *DefaultValue == 2 && ( *Value == 0 || *Value == 1 || *Value == 5 ) )
 			*Value = 2;
 	}
 }

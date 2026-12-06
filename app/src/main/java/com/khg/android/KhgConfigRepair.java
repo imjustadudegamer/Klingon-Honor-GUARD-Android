@@ -27,7 +27,7 @@ final class KhgConfigRepair {
         out = setIfAbsent(out, "IpDrv.TcpNetDriver", "KeepAliveTime", "1.0");
         out = setIfAbsent(out, "IpDrv.TcpNetDriver", "DefaultByteLimit", "12000");
         out = setIfAbsent(out, "IpDrv.TcpNetDriver", "MaxClientByteLimit", "25000");
-        out = setIfAbsent(out, "IpDrv.TcpNetDriver", "MaxTicksPerSecond", "25");
+        out = setValue(out, "IpDrv.TcpNetDriver", "MaxTicksPerSecond", "60");
         out = setIfAbsent(out, "IpDrv.TcpNetDriver", "ServerTravelPause", "4.0");
 
         out = setIfAbsent(out, "IpDrv.UdpBeacon", "DoBeacon", "True");
