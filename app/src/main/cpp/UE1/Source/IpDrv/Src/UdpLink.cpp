@@ -232,20 +232,11 @@ static void KhgFireReceivedText( UObject* Link, const FIpAddr& Addr, const char*
 	if( !Link )
 		return;
 	const UBOOL bClientBeacon = appStrstr( Link->GetClass()->GetName(), "ClientBeaconReceiver" ) != NULL;
-	if( appStrstr( Link->GetClass()->GetName(), "Beacon" ) || bClientBeacon )
-		debugf( NAME_Log, "[KHGNet] RecvText class=%s from=%u:%i payload='%s'",
-			Link->GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Text ? Text : "" );
 	struct { FIpAddr Addr; CHAR Text[240]; } Parms;
 	Parms.Addr = Addr;
 	appStrncpy( Parms.Text, Text ? Text : "", ARRAY_COUNT(Parms.Text) );
 	if( bClientBeacon )
-	{
-		CHAR Before[240];
-		appStrncpy( Before, Parms.Text, ARRAY_COUNT(Before) - 1 );
 		KhgNormalizeClientBeaconText( Parms.Text, ARRAY_COUNT(Parms.Text) );
-		if( appStrcmp( Before, Parms.Text ) != 0 )
-			debugf( NAME_Log, "[KHGNet] normalized client beacon payload='%s'", Parms.Text );
-	}
 	UFunction* Fn = Link->FindFunction( IPDRV_ReceivedText );
 	if( Fn )
 		Link->ProcessEvent( Fn, &Parms );
@@ -504,10 +495,6 @@ void AUdpLink::execSendText( FFrame& Stack, BYTE*& Result )
 		KhgNormalizeClientBeaconText( OutPayload, ARRAY_COUNT(OutPayload) );
 		Payload = OutPayload;
 	}
-	if( appStrstr( GetClass()->GetName(), "Beacon" ) || appStrstr( GetClass()->GetName(), "ClientBeacon" ) )
-		debugf( NAME_Log, "[KHGNet] SendText class=%s to=%u:%i payload='%s'",
-			GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Payload );
-
 	INT Len = appStrlen( Payload );
 	if( Len <= 0 || Addr.Port == 0 )
 	{

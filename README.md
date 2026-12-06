@@ -3,7 +3,8 @@
 A native Android port of *Star Trek: Klingon Honor Guard* (1998), the **Unreal Engine 1**
 first-person shooter. It boots to the menu and plays real missions end-to-end on-device, with a
 from-scratch Vulkan renderer, on-device FMV cutscenes, and both on-screen touch controls and full
-gamepad support. Runs on 32-bit and 64-bit ARM.
+gamepad support. Runs on 32-bit and 64-bit ARM. The same source tree also builds a native
+**Linux x86-64** desktop/AppImage target.
 
 The engine base is [fgsfdsfgs/UE1](https://github.com/fgsfdsfgs/UE1) (a UE1 v200 source port)
 on the [Andiweli/Unreal-Android](https://github.com/fgsfdsfgs/UE1) Android bring-up, surgically
@@ -25,7 +26,7 @@ and [Voyager: HM](https://github.com/imjustadudegamer/VoyagerHM-Android).
   baked lightmaps, Gouraud-shaded characters/meshes, translucency, and the 2D HUD/menu at ~60 fps.
   This is the only renderer; there is no OpenGL ES path. Runs across common mobile Vulkan drivers,
   including Mali (with driver-specific renderer workarounds) and Adreno.
-- **LAN multiplayer** — host or join a Deathmatch listen server on the same network, or connect by direct IP (`IP:port`). See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for ports and troubleshooting.
+- **LAN multiplayer** — host or join a Deathmatch listen server over UDP **7777**, or connect by direct IP (`IP:port`). LAN discovery uses UDP **7778/7776**; Android 13+ asks for Nearby devices permission. Turn off Wi-Fi client isolation, or use direct IP when broadcast is blocked.
 - **On-device FMV** — the intro movie, the MicroProse splash, mission briefings, and the
   decorated Klingon comm-frame cutscenes all decode and play through a bundled LGPL FFmpeg build.
 - **Save / load** — saving and loading game state works through the engine's hub/save system,
@@ -57,9 +58,6 @@ Download the latest signed `app-release.apk` from the
 [**Releases**](../../releases) page,
 or build it yourself (see [Build](#build)).
 
-> **Development note:** LAN multiplayer is in the source tree and documented in
-> [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md). The published `v0.9.7` APK predates it;
-> use a source/debug build to test multiplayer.
 
 ### 2. Install it
 
@@ -115,24 +113,12 @@ The port is now stable and plays end-to-end. A few rough edges remain:
 
 ## Linux desktop
 
-The same source tree also builds a native Linux x86_64 target:
-
-```sh
-cd app/src/main/cpp
-cmake --preset linux-release
-cmake --build --preset linux-release -j"$(nproc)"
-```
-
-The release is packaged as an AppImage:
-
-```sh
-packaging/appimage/package_appimage.sh --jobs "$(nproc)"
-```
-
-The retail data root is read-only and user supplied. Configs, saves and logs live under
-`$XDG_DATA_HOME/khg` (or `khg-data/` with `--portable`). Android saves are directly loadable on
-Linux and vice versa. See **[docs/LINUX_DESKTOP.md](docs/LINUX_DESKTOP.md)** and
-**[docs/SAVES.md](docs/SAVES.md)**.
+The unified tree also builds a native Linux x86-64 target. The AppImage includes the Vulkan
+renderer, SDL2/OpenAL, and FFmpeg, but **no game data**; on first launch it asks for your retail
+`System/` + `Maps/` root and remembers it. Mouse look, mouse capture, the retail PC weapon keys
+(`1`–`9`/`0`, mouse wheel, `/`, keypad `+`/`-`, `R`, `;`), FMV playback, LAN multiplayer on
+the same UDP ports, and Android-compatible saves are supported. The locally built AppImage needs
+GLIBC 2.38+; no separate Linux document is shipped.
 
 ## Build
 
@@ -180,6 +166,3 @@ Full attribution is in **[CREDITS.md](CREDITS.md)**; the full third-party licens
 - **[docs/RENDERER.md](docs/RENDERER.md)** — the Vulkan render device.
 - **[docs/FMV.md](docs/FMV.md)** — the cutscene / FMV system.
 - **[docs/CONTROLS.md](docs/CONTROLS.md)** — controller configuration reference.
-- **[docs/LINUX_DESKTOP.md](docs/LINUX_DESKTOP.md)** — Linux/AppImage build, data layout and manual verification.
-- **[docs/SAVES.md](docs/SAVES.md)** — Android/Linux save and config compatibility.
-- **[docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)** — LAN multiplayer, ports, and current limits.

@@ -51,30 +51,6 @@ are fast). The resulting APK is written to:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Linux desktop (x86_64)
-
-The same native tree builds a Linux target; only the configure-time target option differs:
-
-```sh
-cd app/src/main/cpp
-cmake --preset linux-release
-cmake --build --preset linux-release -j"$(nproc)"
-./build/linux-release/UE1/Unreal/khg --version
-```
-
-Prerequisites: CMake/Ninja, a C++17 compiler, X11/Wayland and audio development headers, Vulkan
-headers, and FFmpeg development libraries. The AppImage packaging script installs nothing into
-the system and never runs the game:
-
-```sh
-packaging/appimage/package_appimage.sh --jobs "$(nproc)"
-```
-
-The retail data root is read-only and user supplied. See
-[LINUX_DESKTOP.md](LINUX_DESKTOP.md) for data layout, save/config locations, AppImage checks and
-manual verification. `KHG_TARGET_ANDROID` and `KHG_TARGET_LINUX` are mutually exclusive; Gradle
-passes the Android one, and `CMakePresets.json` passes the Linux one.
-
 ## Deploy and run
 
 > The steps below assume a generic Linux or macOS host with `adb` on your PATH and the device

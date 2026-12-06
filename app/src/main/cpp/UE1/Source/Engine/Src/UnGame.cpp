@@ -985,17 +985,6 @@ void UGameEngine::Draw( UViewport* Viewport, BYTE* HitData, INT* HitSize )
 	FSceneNode* Frame = Render->CreateMasterFrame( Viewport, ViewLocation, ViewRotation, NULL );
 #if defined(PLATFORM_ANDROID) || defined(PLATFORM_LINUX)
 	Frame->bAndroidSetupMenu = UE1AndroidIsPlayerSetupMenu( Viewport );
-	{
-		static INT LastSetupLog = -1;
-		if( (INT)Frame->bAndroidSetupMenu != LastSetupLog )
-		{
-			LastSetupLog = (INT)Frame->bAndroidSetupMenu;
-			const char* MenuClass = (Viewport->Actor && Viewport->Actor->myHUD && Viewport->Actor->myHUD->MainMenu)
-				? Viewport->Actor->myHUD->MainMenu->GetClass()->GetName() : "(none)";
-			debugf( NAME_Log, "[KHGSetup] playerSetup=%i menu=%s frame=%ix%i",
-				(INT)Frame->bAndroidSetupMenu, MenuClass, (INT)Frame->X, (INT)Frame->Y );
-		}
-	}
 #endif
 
 	// Update level audio.
