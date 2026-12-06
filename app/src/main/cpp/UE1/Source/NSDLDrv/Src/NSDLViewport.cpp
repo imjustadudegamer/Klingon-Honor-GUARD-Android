@@ -2018,6 +2018,8 @@ void UNSDLViewport::OpenWindow( void* InParentWindow, UBOOL Temporary, INT NewX,
 		// SDL_WINDOW_FULLSCREEN here can make Android allocate a rotated buffer
 		// (for example 972x1920 transform=7) while the surface is 1920x1080.
 		Flags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE;
+#elif KHG_TARGET_LINUX
+		Flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
 
 		// Set OpenGL attributes if needed.
@@ -2712,6 +2714,28 @@ UBOOL UNSDLViewport::TickInput()
 				// signal to client and remember set a flag just in case
 				QuitRequested = true;
 				return true;
+			case SDL_WINDOWEVENT:
+				if( Ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+				    Ev.window.event == SDL_WINDOWEVENT_RESIZED )
+				{
+					INT W = Ev.window.data1, H = Ev.window.data2;
+					if( W > 0 && H > 0 )
+					{
+						SizeX = W;
+						SizeY = H;
+					}
+				}
+				else if( Ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST )
+				{
+					SetMouseCapture( 0, 0, 0 );
+					appFlushConfigFiles();
+				}
+				else if( Ev.window.event == SDL_WINDOWEVENT_CLOSE )
+				{
+					QuitRequested = true;
+					return true;
+				}
+				break;
 			case SDL_TEXTINPUT:
 #if PLATFORM_ANDROID
 				AndroidKeepSoftKeyboardAlive( this, 90.0f );
@@ -3377,6 +3401,7 @@ UBOOL UNSDLViewport::TickInput()
 	}
 #endif
 
+#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	// UNREAL_ANDROID_TOUCH_OVERLAY_V125:
 	// Consume relative swipe-look after the physical right-stick path (Java v131 only sends right-half look outside menus; native consumes every queued swipe).
 	{
@@ -3409,6 +3434,8 @@ UBOOL UNSDLViewport::TickInput()
 				CauseInputEvent( IK_MouseY, IST_Axis, DY );
 		}
 	}
+
+#endif
 
 	InputUpdateTime = CurTime;
 

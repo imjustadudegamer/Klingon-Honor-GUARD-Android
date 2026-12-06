@@ -42,3 +42,11 @@ the LGPL requires. FFmpeg source is available at <https://ffmpeg.org>.
 ## Build tooling
 
 - Android Gradle Plugin `8.13.2`, Gradle `8.13`.
+
+## Linux desktop notes
+
+The Linux build uses the same vendored SDL2 and OpenAL Soft sources with host backends
+(X11/Wayland video, ALSA/PulseAudio/PipeWire audio). FFmpeg is dynamically linked; the local
+Linux build uses the distribution's FFmpeg 6.x/7.x development libraries, and the AppImage
+bundles the resolved shared libraries. Release builds should use a pinned LGPL-only FFmpeg
+build; the packaging script records the resolved library set in its build-info sidecar.

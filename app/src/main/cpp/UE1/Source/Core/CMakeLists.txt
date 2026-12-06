@@ -24,6 +24,11 @@ if(BUILD_STATIC)
   list(APPEND SRC_FILES "Src/UnStaticExports.cpp")
 endif()
 
+if(KHG_TARGET_LINUX)
+  list(APPEND SRC_FILES
+    "${CMAKE_CURRENT_LIST_DIR}/../../../platform/common/KhgPaths.cpp")
+endif()
+
 if(NOT MSVC AND NOT (CMAKE_BUILD_TYPE STREQUAL "Debug"))
   # FIXME: the very funny reference juggling UE does with FFrame::Step() confuses gcc,
   # so we'll lower optimization level for the core UnrealScript interpreter for now
@@ -41,6 +46,14 @@ target_include_directories(${PROJECT_NAME}
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE CORE_EXPORTS UPACKAGE_NAME=${PROJECT_NAME})
+if(KHG_TARGET_LINUX)
+  target_include_directories(${PROJECT_NAME} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../../platform/common")
+  # Never embed a build-machine source path in the shipped binary. The AppImage
+  # installs the template under usr/share/khg/Unreal.ini.default; a developer
+  # running the build-tree binary can set KHG_CONFIG_TEMPLATE explicitly.
+  target_compile_definitions(${PROJECT_NAME} PRIVATE KHG_SOURCE_TEMPLATE="")
+endif()
 
 if(USE_SDL)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${SDL2_LIBRARY})

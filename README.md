@@ -108,6 +108,27 @@ The port is now stable and plays end-to-end. A few rough edges remain:
   reflective menu floor's shimmer is faithful to the original PC release, not a port bug.
 - **Please report issues** so they can be tracked and fixed.
 
+## Linux desktop
+
+The same source tree also builds a native Linux x86_64 target:
+
+```sh
+cd app/src/main/cpp
+cmake --preset linux-release
+cmake --build --preset linux-release -j"$(nproc)"
+```
+
+The release is packaged as an AppImage:
+
+```sh
+packaging/appimage/package_appimage.sh --jobs "$(nproc)"
+```
+
+The retail data root is read-only and user supplied. Configs, saves and logs live under
+`$XDG_DATA_HOME/khg` (or `khg-data/` with `--portable`). Android saves are directly loadable on
+Linux and vice versa. See **[docs/LINUX_DESKTOP.md](docs/LINUX_DESKTOP.md)** and
+**[docs/SAVES.md](docs/SAVES.md)**.
+
 ## Build
 
 Everything needed to build is in this repository (the UE1 engine, SDL2, the renderer, audio, and
@@ -128,11 +149,6 @@ Then build:
 
 Prerequisite versions, SDK component install, and how to deploy/run on a device are in
 **[docs/BUILD.md](docs/BUILD.md)**.
-
-## More projects
-
-I work on other Android and Linux game ports too. You can find the rest on my
-[GitHub profile](https://github.com/imjustadudegamer).
 
 ## License & credits
 
@@ -159,4 +175,6 @@ Full attribution is in **[CREDITS.md](CREDITS.md)**; the full third-party licens
 - **[docs/RENDERER.md](docs/RENDERER.md)** — the Vulkan render device.
 - **[docs/FMV.md](docs/FMV.md)** — the cutscene / FMV system.
 - **[docs/CONTROLS.md](docs/CONTROLS.md)** — controller configuration reference.
+- **[docs/LINUX_DESKTOP.md](docs/LINUX_DESKTOP.md)** — Linux/AppImage build, data layout and manual verification.
+- **[docs/SAVES.md](docs/SAVES.md)** — Android/Linux save and config compatibility.
 - **[docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)** — LAN multiplayer, ports, and current limits.

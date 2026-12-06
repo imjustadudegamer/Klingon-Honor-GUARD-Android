@@ -2,6 +2,9 @@
 #include <ctype.h>
 
 #include "NSDLDrv.h"
+#if KHG_TARGET_LINUX
+#include "KhgLinuxMain.h"
+#endif
 #include "UnRender.h"
 
 IMPLEMENT_CLASS( UNSDLClient );
@@ -99,6 +102,25 @@ void UNSDLClient::Init( UEngine* InEngine )
 	UClient::Init( InEngine );
 
 	Controller = NULL;
+
+#if KHG_TARGET_LINUX
+	// UClient's compiled default is 320x200. Use the requested Linux size, or a
+	// sane desktop default, before the first viewport is opened.
+	if( ViewportX <= 320 || ViewportY <= 200 )
+	{
+		ViewportX = 1280;
+		ViewportY = 720;
+	}
+	if( KhgLinuxRequestedWidth() > 0 && KhgLinuxRequestedHeight() > 0 )
+	{
+		ViewportX = KhgLinuxRequestedWidth();
+		ViewportY = KhgLinuxRequestedHeight();
+	}
+	if( KhgLinuxForceWindowed() )
+		StartupFullscreen = 0;
+	else if( KhgLinuxForceFullscreen() )
+		StartupFullscreen = 1;
+#endif
 
 #ifdef PLATFORM_ANDROID
 	SDL_SetHint( SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1" );

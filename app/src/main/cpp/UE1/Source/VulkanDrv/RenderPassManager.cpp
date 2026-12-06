@@ -3,6 +3,9 @@
 #include "RenderPassManager.h"
 #include "UVulkanRenderDevice.h"
 #include <cstdio>   // [KHG perf] pipeline-cache disk I/O (fopen/fread/fwrite/snprintf)
+#if KHG_TARGET_LINUX
+#include "KhgPaths.h"
+#endif
 
 RenderPassManager::RenderPassManager(UVulkanRenderDevice* renderer) : renderer(renderer)
 {
@@ -23,7 +26,11 @@ RenderPassManager::~RenderPassManager()
 // port keeps Unreal.ini). Not a game asset — a regenerable driver cache.
 static void KHG_PipelineCachePath(char* out, size_t outSize)
 {
+#if KHG_TARGET_LINUX
+	snprintf(out, outSize, "%sVulkanPipelineCache.bin", KhgCacheDir());
+#else
 	snprintf(out, outSize, "%sVulkanPipelineCache.bin", appBaseDir());
+#endif
 }
 
 void RenderPassManager::CreatePipelineCache()

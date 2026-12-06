@@ -13,7 +13,12 @@
 =============================================================================*/
 
 #include <SDL.h>
+#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 #include <android/log.h>
+#define FMV_ERR(...) __android_log_print( ANDROID_LOG_ERROR, "KHG_FMV", __VA_ARGS__ )
+#else
+#define FMV_ERR(...) do { fprintf(stderr, "KHG_FMV: "); fprintf(stderr, __VA_ARGS__); fputc(10, stderr); } while (0)
+#endif
 #include <string.h>
 #include <stdlib.h>
 
@@ -28,7 +33,6 @@ extern "C" {
 
 #include "FMVPlayer.h"
 
-#define FMV_ERR(...) __android_log_print( ANDROID_LOG_ERROR, "KHG_FMV", __VA_ARGS__ )   // keep real failures
 
 #define ARRAY_COUNT_FMV 48   // decoded-video frame-queue capacity (must match FMVState::vq[] size)
 

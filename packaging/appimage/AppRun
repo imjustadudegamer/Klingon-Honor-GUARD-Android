@@ -1,0 +1,123 @@
+#!/bin/sh
+# AppRun for Klingon Honor Guard (native Linux port).
+# The AppImage is read-only. Game data is user-supplied and never copied.
+set -u
+
+APPDIR="${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)}"
+export APPDIR
+VERSION="__KHG_VERSION__"
+BIN="$APPDIR/usr/bin/khg"
+BUNDLED_VULKAN="$APPDIR/usr/lib/vulkan/libvulkan.so.1"
+
+say() { printf 'khg: %s\n' "$*" >&2; }
+die() { printf 'khg: error: %s\n' "$*" >&2; exit "${2:-1}"; }
+
+usage() {
+    cat <<USAGE
+Klingon Honor Guard $VERSION (native Linux, Vulkan)
+
+  KlingonHonorGuard-*.AppImage [options] [engine arguments]
+
+The retail game data is not included. On first run the launcher asks for your
+installation and remembers it; it is referenced in place, never copied.
+You can also set it yourself:
+
+  KlingonHonorGuard-*.AppImage --data-root /path/to/KlingonHonorGuard
+  KHG_DATA_ROOT=/path/to/KlingonHonorGuard KlingonHonorGuard-*.AppImage
+
+Configs, saves and logs are written to:
+  \${XDG_DATA_HOME:-~/.local/share}/khg
+Use --portable (or KHG_PORTABLE=1) to keep them in ./khg-data next to the image.
+
+AppImage runtime options:
+  --appimage-extract-and-run   run without FUSE
+  --appimage-extract           unpack the AppDir under ./squashfs-root
+  --apprun-version             print the port version
+  --apprun-help                this text
+USAGE
+}
+
+case "${1:-}" in
+    --apprun-help)    usage; exit 0 ;;
+    --apprun-version) printf 'Klingon Honor Guard %s\n' "$VERSION"; exit 0 ;;
+esac
+
+[ -x "$BIN" ] || die "engine binary missing from the image ($BIN)" 3
+
+LD_LIBRARY_PATH="$APPDIR/usr/lib:$APPDIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
+
+# Use the host Vulkan loader when present; the bundled copy is a fallback only
+# and is deliberately not on LD_LIBRARY_PATH (it must not shadow the host's).
+if ! ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; then
+    if [ -f "$BUNDLED_VULKAN" ]; then
+        SDL_VULKAN_LIBRARY="$BUNDLED_VULKAN"
+        export SDL_VULKAN_LIBRARY
+        say "no system libvulkan.so.1; using the bundled loader"
+    else
+        say "warning: no Vulkan loader found; the renderer will fail to initialise"
+    fi
+fi
+
+valid_root() {
+    [ -f "$1/System/Core.u" ] && [ -f "$1/System/Engine.u" ] && \
+    [ -f "$1/System/Klingons.u" ] && [ -d "$1/Maps" ]
+}
+
+# If no --data-root and no environment root, try the remembered path, then a
+# directory next to the image, then a picker. The engine owns the final parse.
+have_data_arg=0
+_prev=""
+for _a in "$@"; do
+    [ "$_prev" = "--data-root" ] && have_data_arg=1
+    _prev="$_a"
+done
+
+if [ "$have_data_arg" = 0 ] && [ -z "${KHG_DATA_ROOT:-}" ]; then
+    _root=""
+    _conf="${XDG_CONFIG_HOME:-$HOME/.config}/khg/data-root.conf"
+    if [ -f "$_conf" ]; then
+        _root=$(head -n 1 "$_conf")
+        if [ -n "$_root" ] && ! valid_root "$_root"; then
+            say "remembered data root is no longer valid: $_root"
+            _root=""
+        fi
+    fi
+
+    _self="${APPIMAGE:-$0}"
+    _dir=$(CDPATH= cd -- "$(dirname -- "$_self")" 2>/dev/null && pwd -P)
+    if [ -z "$_root" ] && [ -n "$_dir" ] && valid_root "$_dir/KHG"; then
+        _root="$_dir/KHG"
+    fi
+
+    if [ -z "$_root" ] && [ -z "${KHG_SKIP_PICKER:-}" ] && \
+       { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+        if command -v zenity >/dev/null 2>&1; then
+            _pick=$(zenity --file-selection --directory \
+                --title="Select your Klingon Honor Guard installation" \
+                --text="Pick the folder that holds System/ and Maps/." 2>/dev/null) || _pick=""
+        fi
+        if [ -z "${_pick:-}" ] && command -v kdialog >/dev/null 2>&1; then
+            _pick=$(kdialog --getexistingdirectory "$HOME" \
+                --title "Select your Klingon Honor Guard installation" 2>/dev/null) || _pick=""
+        fi
+        if [ -n "${_pick:-}" ]; then
+            if valid_root "$_pick"; then
+                _root="$_pick"
+            else
+                say "not a Klingon Honor Guard data root: $_pick"
+            fi
+        fi
+    fi
+
+    if [ -n "$_root" ]; then
+        KHG_DATA_ROOT="$_root"
+        export KHG_DATA_ROOT
+        say "using data root: $_root"
+    else
+        say "no data root selected; set KHG_DATA_ROOT or pass --data-root"
+    fi
+fi
+
+# The engine does the validation and prints an actionable error if needed.
+exec "$BIN" "$@"

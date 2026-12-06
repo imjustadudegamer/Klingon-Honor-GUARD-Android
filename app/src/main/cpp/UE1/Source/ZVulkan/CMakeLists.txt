@@ -32,10 +32,12 @@ target_include_directories(ZVulkan PRIVATE
 # VK_USE_PLATFORM_ANDROID_KHR: expose vkCreateAndroidSurfaceKHR in volk + android surface structs.
 # VK_NO_PROTOTYPES: volk supplies function pointers (no link-time libvulkan; loader is dlopen'd ->
 # graceful failure on driverless devices -> GLES fallback).
-target_compile_definitions(ZVulkan PUBLIC
-    VK_USE_PLATFORM_ANDROID_KHR
-    VK_NO_PROTOTYPES
-)
-
-# volk dlopens libvulkan via libdl; android/log for diagnostics. Deliberately NO link to 'vulkan'.
-target_link_libraries(ZVulkan PUBLIC dl log android)
+if(KHG_TARGET_ANDROID)
+  target_compile_definitions(ZVulkan PUBLIC
+      VK_USE_PLATFORM_ANDROID_KHR
+      VK_NO_PROTOTYPES)
+  target_link_libraries(ZVulkan PUBLIC dl log android)
+else()
+  target_compile_definitions(ZVulkan PUBLIC VK_NO_PROTOTYPES)
+  target_link_libraries(ZVulkan PUBLIC dl)
+endif()

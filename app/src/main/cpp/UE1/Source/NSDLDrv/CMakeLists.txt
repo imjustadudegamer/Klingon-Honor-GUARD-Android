@@ -9,6 +9,12 @@ set(SRC_FILES
 
 add_library(${PROJECT_NAME} ${LIB_TYPE} ${SRC_FILES})
 
+if(KHG_TARGET_LINUX)
+  target_include_directories(${PROJECT_NAME} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../../../platform/linux"
+    "${CMAKE_CURRENT_LIST_DIR}/../../../platform/common")
+endif()
+
 target_include_directories(${PROJECT_NAME}
   PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Inc

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Klingon Honor Guard
+GenericName=First-person shooter
+Comment=Star Trek: Klingon Honor Guard, native Linux port
+Exec=khg
+Icon=org.khg.KlingonHonorGuard
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=star trek;klingon;honor guard;shooter;fps;
+StartupNotify=true
+StartupWMClass=khg

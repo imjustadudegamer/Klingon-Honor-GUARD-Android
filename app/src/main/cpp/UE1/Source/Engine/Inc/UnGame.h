@@ -50,6 +50,7 @@ class ENGINE_API UGameEngine : public UEngine
 	// UGameEngine interface.
 	virtual UBOOL Browse( FURL URL, char* Error256 );
 	virtual ULevel* LoadMap( const FURL& URL, UPendingLevel* Pending, char* Error256 );
+	virtual UBOOL LoadGame( INT SaveIndex );
 	virtual void SaveGame( INT Position );
 	virtual void CancelPending();
 	UBOOL HasPendingLevel() { return GPendingLevel != NULL; }

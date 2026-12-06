@@ -727,10 +727,10 @@ class ULinkerLoad : public ULinker, public FArchiveFileLoad
 						}
 					}
 				}
-#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
+#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__) || defined(KHG_TARGET_LINUX)
 				if( !GIsEditor && Pkg && appStricmp( Pkg->GetName(), "Editor" ) == 0 && appStricmp( *Import.ObjectName, "TransBuffer" ) == 0 )
 				{
-					debugf( NAME_Warning, "Ignoring editor-only import Editor.TransBuffer while loading runtime map on Android" );
+					debugf( NAME_Warning, "Ignoring editor-only import Editor.TransBuffer while loading runtime package" );
 					SafeReplace = 1;
 				}
 #endif

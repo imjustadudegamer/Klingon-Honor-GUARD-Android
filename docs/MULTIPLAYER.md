@@ -144,3 +144,39 @@ the HUD-scale/menu-scale split needs a screenshot to tune correctly.
 - Deathmatch first. Team modes and cooperative campaign play are not yet
   validated for multiplayer.
 - No voice chat; use the in-game text chat.
+
+---
+
+## Android ↔ Linux cross-play
+
+The Linux desktop build uses the same `IpDrv`/`IpServer` source and the same ports. LAN
+discovery uses the same UDP broadcast fan-out (limited broadcast, each interface's directed
+broadcast, and a /24 fallback) on both platforms.
+
+| Direction | LAN list | Direct IP |
+|---|---|---|
+| Linux hosts, Android joins | required | `connect <linux-ip>` |
+| Android hosts, Linux joins | required | `connect <android-ip>` |
+| Linux ↔ Linux | baseline | baseline |
+| Android ↔ Android | regression | regression |
+
+Linux firewall:
+
+```sh
+sudo ufw allow 7777/udp
+sudo ufw allow 7778/udp
+```
+
+Manual checks:
+
+1. Both peers use the same retail data set (`Core.u`, `Engine.u`, `Klingons.u`, maps).
+2. Host starts DeathMatch (`g_gametype 1`) on a `DR01`–`DR12` map.
+3. Client uses the LAN list, or `connect <host-lan-ip>` when discovery is blocked.
+4. `netinfo` on the host prints the local IP, game port and beacon ports.
+5. `status` on the host lists the joined player with a sane ping.
+6. End a match, change map, and reconnect; quit the host and verify the client returns to the
+   menu instead of hanging.
+
+Cross-platform runtime results are **needs-runtime-test**; no game or emulator was launched by
+the implementation agent. The protocol is the shared UE1 version 1 handshake, and a mismatch in
+game data is reported as a package/class load failure.

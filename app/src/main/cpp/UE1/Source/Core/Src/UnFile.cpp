@@ -33,7 +33,7 @@
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 #include <android/log.h>
 #include <errno.h>
-#include "SDL2/SDL.h"
+#include "SDL.h"
 
 #ifndef UE1_ANDROID_LOG_TAG
 #define UE1_ANDROID_LOG_TAG "UE1Config"

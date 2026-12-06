@@ -4,6 +4,21 @@
 
 #include "CorePrivate.h"
 
+#if KHG_TARGET_LINUX
+#include <errno.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/stat.h>
+static int GUE1AndroidConfigAutosaveGuard = 0;
+#define UE1CONFIG_INFO(...) ((void)0)
+#define KHG_CONFIG_LOG(prio, ...) do { fprintf(stderr, "UE1Config: "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+#else
+#define KHG_CONFIG_LOG(prio, ...) __android_log_print(prio, "UE1Config", __VA_ARGS__)
+#endif
+
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 #include <android/log.h>
 #include <stdlib.h>
@@ -11,6 +26,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <errno.h>
 
@@ -21,7 +37,7 @@ static int GUE1AndroidConfigAutosaveGuard = 0;
 #if defined(NDEBUG) && !defined(KHG_CONFIG_DIAG)
 #define UE1CONFIG_INFO(...) ((void)0)
 #else
-#define UE1CONFIG_INFO(...) __android_log_print( ANDROID_LOG_INFO, "UE1Config", __VA_ARGS__ )
+#define UE1CONFIG_INFO(...) KHG_CONFIG_LOG( ANDROID_LOG_INFO, __VA_ARGS__ )
 #endif
 
 static const char* UE1AndroidConfigBaseName( const char* Filename )
@@ -98,7 +114,7 @@ UBOOL FConfigFile::Read( const char* InFilename )
 		if( appLoadFileToString( Text, Bak ) )
 		{
 			Loaded = 1;
-			__android_log_print( ANDROID_LOG_WARN, "UE1Config", "config recovered from backup: %s", Bak );
+			KHG_CONFIG_LOG( ANDROID_LOG_WARN, "config recovered from backup: %s", Bak );
 		}
 	}
 	if( Loaded )
@@ -219,7 +235,7 @@ static UBOOL UE1AndroidAtomicWrite( const char* Path, const char* Data, INT Len 
 	FILE* F = fopen( Tmp, "wb" );
 	if( !F )
 	{
-		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "atomic write: fopen %s failed errno=%d", Tmp, errno );
+		KHG_CONFIG_LOG( ANDROID_LOG_ERROR, "atomic write: fopen %s failed errno=%d", Tmp, errno );
 		return 0;
 	}
 	UBOOL Ok = ( Len == 0 || fwrite( Data, 1, Len, F ) == (size_t)Len );
@@ -232,7 +248,7 @@ static UBOOL UE1AndroidAtomicWrite( const char* Path, const char* Data, INT Len 
 	if( !Ok )
 	{
 		unlink( Tmp );
-		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "atomic write: failed writing %s errno=%d", Tmp, errno );
+		KHG_CONFIG_LOG( ANDROID_LOG_ERROR, "atomic write: failed writing %s errno=%d", Tmp, errno );
 		return 0;
 	}
 
@@ -241,12 +257,12 @@ static UBOOL UE1AndroidAtomicWrite( const char* Path, const char* Data, INT Len 
 	if( access( Path, F_OK ) == 0 )
 	{
 		if( !UE1AndroidCopyFileRaw( Path, Bak ) )
-			__android_log_print( ANDROID_LOG_WARN, "UE1Config", "atomic write: backup failed for %s", Path );
+			KHG_CONFIG_LOG( ANDROID_LOG_WARN, "atomic write: backup failed for %s", Path );
 	}
 
 	if( rename( Tmp, Path ) != 0 )
 	{
-		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "atomic write: rename %s -> %s failed errno=%d", Tmp, Path, errno );
+		KHG_CONFIG_LOG( ANDROID_LOG_ERROR, "atomic write: rename %s -> %s failed errno=%d", Tmp, Path, errno );
 		unlink( Tmp );
 		return 0;
 	}
@@ -272,9 +288,24 @@ UBOOL FConfigFile::Write( const char* InFilename )
 	FString Text;
 	for( TIterator<FSection*> It(Sections); It; ++It )
 	{
-		Text.Appendf( "[%s]\r\n", It.GetCurrent()->Name );
+		const char* SectionName = It.GetCurrent()->Name;
+		Text.Appendf( "[%s]\r\n", SectionName );
 		for( TIterator<FKeyValue> It2(It.GetCurrent()->KeyValues); It2; ++It2 )
-			Text.Appendf( "%s=%s\r\n", It2.GetCurrent().Key, It2.GetCurrent().Val );
+		{
+			const char* Key = It2.GetCurrent().Key;
+			const char* Val = It2.GetCurrent().Val;
+#if KHG_TARGET_LINUX
+			/* The on-disk file is shared with Android and must never carry a
+			   host-absolute or XDG path. Runtime resolution uses KhgSaveDir/
+			   KhgCacheDir; the portable values below are authoritative. */
+			if( appStricmp( SectionName, "Core.System" ) == 0 )
+			{
+				if( appStricmp( Key, "SavePath" ) == 0 )  Val = "../Save";
+				if( appStricmp( Key, "CachePath" ) == 0 ) Val = "../Cache";
+			}
+#endif
+			Text.Appendf( "%s=%s\r\n", Key, Val );
+		}
 		Text.Appendf( "\r\n" );
 	}
 
@@ -287,7 +318,7 @@ UBOOL FConfigFile::Write( const char* InFilename )
 
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	if( !Ok )
-		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "FConfigFile::Write FAILED: %s", InFilename ? InFilename : "(null)" );
+		KHG_CONFIG_LOG( ANDROID_LOG_ERROR, "FConfigFile::Write FAILED: %s", InFilename ? InFilename : "(null)" );
 	else
 		UE1CONFIG_INFO( "FConfigFile::Write OK: %s", InFilename ? InFilename : "(null)" );
 #endif

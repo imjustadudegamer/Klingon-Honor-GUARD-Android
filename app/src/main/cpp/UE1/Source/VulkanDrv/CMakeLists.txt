@@ -33,6 +33,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_RE
 target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${SDL2_INCLUDE_DIR}
+  "$<$<BOOL:${KHG_TARGET_LINUX}>:${CMAKE_CURRENT_LIST_DIR}/../../../platform/common>"
 )
 
 target_link_libraries(${PROJECT_NAME} ${SDL2_LIBRARY})

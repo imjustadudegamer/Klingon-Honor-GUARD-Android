@@ -1,0 +1,31 @@
+name: appimage
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config file \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev \
+            libxcursor-dev libxss-dev libasound2-dev libpulse-dev \
+            libvulkan-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            desktop-file-utils appstream
+      - name: Build and package
+        run: packaging/appimage/package_appimage.sh --jobs "$(nproc)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: khg-appimage-${{ github.sha }}
+          path: |
+            packaging/appimage/dist/*.AppImage
+            packaging/appimage/dist/*.sha256
+            packaging/appimage/dist/*.build-info.txt

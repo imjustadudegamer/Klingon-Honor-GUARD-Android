@@ -1,3 +1,4 @@
+#include <cstring>
 
 #include "Precomp.h"
 #include "mat.h"

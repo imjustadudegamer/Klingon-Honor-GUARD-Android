@@ -73,16 +73,17 @@ static void KhgCloseUdpState( UObject* Actor )
 }
 
 /*-----------------------------------------------------------------------------
-	Android broadcast fan-out.
+	Mobile/desktop broadcast fan-out.
 
 	255.255.255.255 is filtered by many Android Wi-Fi stacks and APs, and
-	Wi-Fi AP isolation can block it entirely.  For a broadcast destination we
+	Wi-Fi AP isolation can block it entirely. Linux hosts benefit from the
+	same directed-broadcast fan-out.  For a broadcast destination we
 	send to the limited broadcast, every non-loopback interface's directed
 	broadcast, and the interface's /24 broadcast.  This mirrors the proven
 	UT99 Android LAN fix without changing the script-visible protocol.
 -----------------------------------------------------------------------------*/
 
-#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID)
+#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(KHG_TARGET_LINUX)
 static INT KhgSendOne( INT Socket, DWORD AddrHost, INT Port, const char* Data, INT Len )
 {
 	sockaddr_in To;
@@ -103,8 +104,8 @@ static INT KhgSendBroadcast( INT Socket, INT Port, const char* Data, INT Len )
 
 	KHG_ADD_TARGET( 0xffffffffu );
 
-	// Enumerate IPv4 interfaces with SIOCGIFCONF (available on Android 23,
-	// unlike getifaddrs which is API 24+).
+	// Enumerate IPv4 interfaces with SIOCGIFCONF (portable to Android 23 and
+	// Linux; getifaddrs is API 24+ on old Android).
 	INT Probe = (INT)socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
 	if( Probe >= 0 )
 	{

@@ -28,3 +28,10 @@ build/
 .DS_Store
 Thumbs.db
 *.idsig
+
+# --- Linux/AppImage local artifacts ---
+packaging/appimage/build/
+packaging/appimage/dist/
+
+# Python cache
+tools/__pycache__/

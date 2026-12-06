@@ -6,6 +6,8 @@ plugins {
 // patches are committed directly under src/main/cpp. There is no download or
 // codegen step — CMake builds the tree as-is. See docs/ARCHITECTURE.md.
 
+val khgVersion = rootProject.file("app/src/main/cpp/VERSION").readText().trim()
+
 android {
     namespace = "com.khg.android"
     compileSdk = 36
@@ -25,7 +27,7 @@ android {
         minSdk = 23
         targetSdk = 36
         versionCode = 11
-        versionName = "0.9.7"
+        versionName = khgVersion
 
         ndk {
             // Ship both ABIs: the proven 32-bit path plus arm64-v8a for modern devices.
@@ -36,7 +38,12 @@ android {
             cmake {
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
-                    "-DANDROID_PLATFORM=android-23"
+                    "-DANDROID_PLATFORM=android-23",
+                    "-DKHG_TARGET_ANDROID=ON",
+                    "-DKHG_TARGET_LINUX=OFF",
+                    "-DKHG_ENABLE_TOUCH=ON",
+                    "-DKHG_ENABLE_ANDROID_JNI=ON",
+                    "-DKHG_FFMPEG_ROOT=${projectDir}/src/main/cpp/thirdparty/ffmpeg"
                 )
                 cppFlags += listOf("-std=c++17", "-fexceptions", "-frtti")
             }

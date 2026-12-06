@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.khg.KlingonHonorGuard</id>
+  <name>Klingon Honor Guard</name>
+  <summary>Star Trek: Klingon Honor Guard, natively on Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>
+      A native Linux desktop port of Star Trek: Klingon Honor Guard (1998),
+      built from the same Unreal Engine 1 source tree as the Android port.
+    </p>
+    <p>
+      The retail game data is not included. Supply your own legally owned copy
+      and point the game at it with --data-root, KHG_DATA_ROOT, or the first-run
+      folder picker.
+    </p>
+    <ul>
+      <li>Vulkan renderer</li>
+      <li>Keyboard, mouse and SDL gamepad support</li>
+      <li>LAN and direct-IP multiplayer with the Android port</li>
+      <li>Save games are directly compatible with the Android port</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.khg.KlingonHonorGuard.desktop</launchable>
+  <provides><binary>khg</binary></provides>
+  <categories><category>Game</category><category>ActionGame</category></categories>
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-fantasy">moderate</content_attribute>
+  </content_rating>
+  <releases><release version="__KHG_VERSION__" date="__KHG_DATE__"/></releases>
+</component>

@@ -23,8 +23,8 @@ You can install the SDK components from the command line:
 sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
 ```
 
-You also need `adb` and an **armeabi-v7a-capable** Android device (the current build targets
-32-bit ARM only; the arm64 variant is not enabled).
+You also need `adb` and an Android 6.0+ ARM device. The APK contains both
+`armeabi-v7a` and `arm64-v8a`; Android installs the matching ABI.
 
 ## Configure the SDK location
 
@@ -50,6 +50,30 @@ are fast). The resulting APK is written to:
 ```
 app/build/outputs/apk/debug/app-debug.apk
 ```
+
+## Linux desktop (x86_64)
+
+The same native tree builds a Linux target; only the configure-time target option differs:
+
+```sh
+cd app/src/main/cpp
+cmake --preset linux-release
+cmake --build --preset linux-release -j"$(nproc)"
+./build/linux-release/UE1/Unreal/khg --version
+```
+
+Prerequisites: CMake/Ninja, a C++17 compiler, X11/Wayland and audio development headers, Vulkan
+headers, and FFmpeg development libraries. The AppImage packaging script installs nothing into
+the system and never runs the game:
+
+```sh
+packaging/appimage/package_appimage.sh --jobs "$(nproc)"
+```
+
+The retail data root is read-only and user supplied. See
+[LINUX_DESKTOP.md](LINUX_DESKTOP.md) for data layout, save/config locations, AppImage checks and
+manual verification. `KHG_TARGET_ANDROID` and `KHG_TARGET_LINUX` are mutually exclusive; Gradle
+passes the Android one, and `CMakePresets.json` passes the Linux one.
 
 ## Deploy and run
 

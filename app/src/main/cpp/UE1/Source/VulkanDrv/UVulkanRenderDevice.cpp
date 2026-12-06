@@ -20,9 +20,13 @@
 #include <stdexcept>
 
 // [KHG] Surface via vkCreateAndroidSurfaceKHR (not SDL_Vulkan_*): SDL doesn't treat this port's window as a Vulkan window, so build the surface straight from the ANativeWindow.
-#include "SDL2/SDL.h"
-#include "SDL2/SDL_syswm.h"
+#include "SDL.h"
+#include "SDL_vulkan.h"
+#include "SDL_syswm.h"
+#if KHG_TARGET_ANDROID
 #include <android/native_window.h>
+#endif
+#include <vector>
 
 // IMPLEMENT_CLASS + CurrentFrameIndex live in VulkanDrv.cpp.
 
@@ -92,6 +96,7 @@ void VulkanError( const char* text )
 	throw std::runtime_error( text );
 }
 
+#if KHG_TARGET_ANDROID
 /*-----------------------------------------------------------------------------
 	Android surface lifecycle.
 -----------------------------------------------------------------------------*/
@@ -164,6 +169,8 @@ void UVulkanRenderDevice::RecreateSwapChainForResume()
 	unguard;
 }
 
+#endif
+
 // [KHG] Breadcrumb logger for the Vulkan bring-up. Writes each sub-step to the single engine log Unreal.log
 // (via debugf) and to logcat tag "KHGBoot" (unbuffered — the last line before a driver segfault names the
 // exact failing step). No separate file: Unreal.log is the one and only on-disk log.
@@ -182,7 +189,16 @@ static void KHGBoot( const char* Fmt, ... )
 	debugf( NAME_Log, "[KHGBoot] %s", Buf );
 }
 #else
-static void KHGBoot( const char*, ... ) {}
+#include <stdarg.h>
+static void KHGBoot( const char* Fmt, ... )
+{
+	char Buf[1200];
+	va_list ap; va_start( ap, Fmt );
+	vsnprintf( Buf, sizeof(Buf), Fmt, ap );
+	va_end( ap );
+	fprintf( stderr, "[KHGBoot] %s\n", Buf );
+	debugf( NAME_Log, "[KHGBoot] %s", Buf );
+}
 #endif
 
 // [KHG safe-mode] Some older mobile drivers (certain Mali DDKs) SIGSEGV *inside* bindless
@@ -235,21 +251,40 @@ UBOOL UVulkanRenderDevice::BringUpVulkan()
 	}
 	WindowHandle = win;
 
-	// Instance with the Android surface extensions; ZVulkan's VulkanInstance ctor runs volk init so vkCreateAndroidSurfaceKHR is live afterwards.
 	VulkanInstanceBuilder ib;
-	// [KHG compat] Try 1.2 first so descriptor indexing exposed through Vulkan 1.2 CORE (rather than the
-	// VK_EXT_descriptor_indexing extension string) is visible; fall back to 1.1 then 1.0. A 1.0/1.1-only
-	// device that has no descriptor indexing at all is caught cleanly by the supportsBindless check below.
 	ib.ApiVersionsToTry( { VK_API_VERSION_1_2, VK_API_VERSION_1_1, VK_API_VERSION_1_0 } );
+#if KHG_TARGET_ANDROID
+	// Instance with the Android surface extensions; ZVulkan's VulkanInstance ctor runs volk init
+	// so vkCreateAndroidSurfaceKHR is live afterwards.
 	ib.RequireExtension( VK_KHR_SURFACE_EXTENSION_NAME );
 	ib.RequireExtension( VK_KHR_ANDROID_SURFACE_EXTENSION_NAME );
-	ib.OptionalExtension( VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME ); // HDR colorspace query (Hdr=0)
+#else
+	// SDL owns the desktop surface: ask it which instance extensions it needs, then create
+	// the VkSurface through SDL. No Xlib/Wayland ABI is linked into the engine.
+	unsigned int SdlExtCount = 0;
+	if( !SDL_Vulkan_GetInstanceExtensions( win, &SdlExtCount, nullptr ) )
+	{
+		debugf( NAME_Warning, "VulkanDrv: SDL_Vulkan_GetInstanceExtensions failed: %s", SDL_GetError() );
+		return 0;
+	}
+	std::vector<const char*> SdlExts( SdlExtCount );
+	if( !SDL_Vulkan_GetInstanceExtensions( win, &SdlExtCount, SdlExts.data() ) )
+	{
+		debugf( NAME_Warning, "VulkanDrv: SDL_Vulkan_GetInstanceExtensions(list) failed: %s", SDL_GetError() );
+		return 0;
+	}
+	for( unsigned int ei = 0; ei < SdlExtCount; ++ei )
+		ib.RequireExtension( SdlExts[ei] );
+#endif
+	ib.OptionalExtension( VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME );
 	if( VkDebug )
 		ib.DebugLayer( true );
 	KHGBoot( "step 1: create VkInstance (api 1.2 -> 1.1 -> 1.0)" );
 	Instance = ib.Create();
 	KHGBoot( "step 1: VkInstance OK" );
 
+	VkSurfaceKHR surfaceHandle = VK_NULL_HANDLE;
+#if KHG_TARGET_ANDROID
 	// Pull the native window from SDL and make the surface ourselves.
 	SDL_SysWMinfo wm; SDL_VERSION( &wm.version );
 	if( !SDL_GetWindowWMInfo( win, &wm ) )
@@ -271,7 +306,6 @@ UBOOL UVulkanRenderDevice::BringUpVulkan()
 	VkAndroidSurfaceCreateInfoKHR sci = {};
 	sci.sType  = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
 	sci.window = awin;
-	VkSurfaceKHR surfaceHandle = VK_NULL_HANDLE;
 	VkResult sr = vkCreateAndroidSurfaceKHR( Instance->Instance, &sci, NULL, &surfaceHandle );
 	if( sr != VK_SUCCESS )
 	{
@@ -280,6 +314,15 @@ UBOOL UVulkanRenderDevice::BringUpVulkan()
 	}
 	Surface = std::make_shared<VulkanSurface>( Instance, surfaceHandle );
 	BoundWindow = awin;
+#else
+	KHGBoot( "step 2: SDL_Vulkan_CreateSurface" );
+	if( !SDL_Vulkan_CreateSurface( win, Instance->Instance, &surfaceHandle ) )
+	{
+		debugf( NAME_Warning, "VulkanDrv: SDL_Vulkan_CreateSurface failed: %s", SDL_GetError() );
+		return 0;
+	}
+	Surface = std::make_shared<VulkanSurface>( Instance, surfaceHandle );
+#endif
 
 	// Bindless device. We DON'T require the VK_EXT_descriptor_indexing extension *string* any more: a
 	// device that exposes descriptor indexing through Vulkan 1.2 core lacks the string but is fully
@@ -457,7 +500,9 @@ void UVulkanRenderDevice::ShutdownVulkan()
 	Device.reset();
 	Surface.reset();
 	Instance.reset();
+#if KHG_TARGET_ANDROID
 	BoundWindow = nullptr;
+#endif
 	Initialized = false;
 }
 
@@ -577,7 +622,9 @@ void UVulkanRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane S
 	if( !Initialized )
 		return;
 
-	// [KHG] Android sleep/resume: no native window means backgrounded, so skip the frame (IsLocked stays false); on a new window, rebuild the surface and swapchain before rendering.
+#if KHG_TARGET_ANDROID
+	// Android sleep/resume: no native window means backgrounded, so skip the frame; on a new
+	// window, rebuild the surface and swapchain before rendering.
 	ANativeWindow* awin = GetCurrentNativeWindow();
 	if( !awin )
 		return;
@@ -587,6 +634,7 @@ void UVulkanRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane S
 			return;
 		RecreateSwapChainForResume();
 	}
+#endif
 
 	HitData = InHitData;
 	HitSize = InHitSize;
@@ -703,7 +751,11 @@ void UVulkanRenderDevice::Unlock( UBOOL Blit )
 			RunBloomPass();
 
 		int windowWidth = 0, windowHeight = 0;
+#if KHG_TARGET_LINUX
+		SDL_GetWindowSizeInPixels( (SDL_Window*)WindowHandle, &windowWidth, &windowHeight );
+#else
 		SDL_GetWindowSize( (SDL_Window*)WindowHandle, &windowWidth, &windowHeight );
+#endif
 		if( windowWidth <= 0 || windowHeight <= 0 ) { windowWidth = Viewport->SizeX; windowHeight = Viewport->SizeY; }
 
 		Stats.ComplexSurfaces = Stats.GouraudPolygons = Stats.Tiles = Stats.DrawCalls = 0;

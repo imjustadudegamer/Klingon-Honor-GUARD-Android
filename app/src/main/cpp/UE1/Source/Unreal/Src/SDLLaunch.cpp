@@ -1,4 +1,4 @@
-#include "SDL2/SDL.h"
+#include "SDL.h"
 #ifdef PLATFORM_WIN32
 #include <windows.h>
 #endif
@@ -9,12 +9,9 @@
 #endif
 
 #include "Engine.h"
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <string.h>
+#if KHG_TARGET_LINUX
+#include "KhgLinuxMain.h"
+#include "KhgPaths.h"
 #endif
 #ifdef PLATFORM_ANDROID
 #include <android/log.h>
@@ -2899,240 +2896,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#ifdef PLATFORM_ANDROID
-#include <android/log.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #endif
 #ifdef PLATFORM_ANDROID
 #include <android/log.h>
 #include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <string.h>
 #endif
 #ifdef PLATFORM_ANDROID
 #include <android/log.h>
@@ -3419,6 +3189,17 @@ static void PlatformPreInit()
 	SDL_AddEventWatch( AndroidEventWatch, NULL );
 }
 
+#elif KHG_TARGET_LINUX
+
+void PlatformPreInit()
+{
+	if( !KhgLinuxPreInit() )
+	{
+		fprintf( stderr, "khg: initialisation failed; see the message above.\n" );
+		exit( 2 );
+	}
+}
+
 #else
 
 void PlatformPreInit()
@@ -3427,474 +3208,6 @@ void PlatformPreInit()
 }
 
 #endif
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -4126,8 +3439,10 @@ void MainLoop( UEngine* Engine )
 		}
 	}
 	GIsRunning = 0;
+#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	GAndroidGameEngine = NULL;
 	GAndroidHasPendingConnect = 0;
+#endif
 	unguard;
 }
 
@@ -4168,8 +3483,17 @@ int main( int argc, const char** argv )
 	AndroidFlushStaleStartupEvents();
 #else
 	hInstance = NULL;
+#if KHG_TARGET_LINUX
+	{
+		int EngineArgc = 0;
+		const char** EngineArgv = NULL;
+		KhgLinuxParseArgs( argc, argv, &EngineArgc, &EngineArgv );
+		appSetCmdLine( EngineArgc, EngineArgv );
+	}
+#else
 	// Remember arguments since we don't have GetCommandLine().
 	appSetCmdLine( argc, argv );
+#endif
 	PlatformPreInit();
 #endif
 
@@ -4184,9 +3508,11 @@ int main( int argc, const char** argv )
 	GIsEditor = ParseParam(appCmdLine(),"EDITOR") || ParseParam(appCmdLine(),"MAKE");
 
 	// Init windowing.
-#ifdef PLATFORM_ANDROID // UNREAL_ANDROID_SKIP_APPBASEDIR_CHDIR
-	// PlatformPreInit already chdir()s to ANDROIDROOT/System.
+#if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) // UNREAL_ANDROID_SKIP_APPBASEDIR_CHDIR
+	// PlatformPreInit already chdir()s to the writable root System dir.
 	// Do not call appBaseDir() here: SDL_GetBasePath() may be null on Android.
+#elif KHG_TARGET_LINUX
+	// KhgLinuxPreInit already chdir()s to <user-root>/System.
 #else
 	appChdir( appBaseDir() );
 #endif
@@ -4209,6 +3535,14 @@ int main( int argc, const char** argv )
 			UEngine* Engine = InitEngine();
 #ifdef PLATFORM_ANDROID
 			__android_log_print( ANDROID_LOG_INFO, "UE1Android", "InitEngine end: Engine=%p GIsRequestingExit=%d GIsCriticalError=%d", Engine, GIsRequestingExit, GIsCriticalError );
+#endif
+#if KHG_TARGET_LINUX
+			if( Engine && KhgLinuxStartupLoadSave() >= 0 )
+			{
+				UGameEngine* Game = Cast<UGameEngine>( Engine );
+				if( Game )
+					Game->LoadGame( KhgLinuxStartupLoadSave() );
+			}
 #endif
 			if( !GIsRequestingExit )
 			{

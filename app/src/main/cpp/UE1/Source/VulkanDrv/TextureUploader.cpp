@@ -1,3 +1,5 @@
+#include <cstring>
+#include <stdexcept>
 
 #include "Precomp.h"
 #include "TextureUploader.h"

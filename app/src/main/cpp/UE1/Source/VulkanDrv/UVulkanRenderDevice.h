@@ -23,7 +23,9 @@
 #include <array>
 
 class CachedTexture;
+#if KHG_TARGET_ANDROID
 struct ANativeWindow;   // android/native_window.h (included in the .cpp)
+#endif
 
 class DLL_EXPORT UVulkanRenderDevice : public URenderDevice
 {
@@ -114,15 +116,19 @@ class DLL_EXPORT UVulkanRenderDevice : public URenderDevice
 
 private:
 	// --- Android surface lifecycle (preserved from the lean device) ---
-	UBOOL BringUpVulkan();             // instance + Android surface + device + managers
+	UBOOL BringUpVulkan();             // instance + platform surface + device + managers
+#if KHG_TARGET_ANDROID
 	UBOOL RecreateAndroidSurface();    // sleep/resume: rebuild VkSurface from the current ANativeWindow
 	void  RecreateSwapChainForResume();// resume: force the CommandBufferManager swapchain onto the new surface
 	ANativeWindow* GetCurrentNativeWindow();
+#endif
 	void  ShutdownVulkan();
 
 	bool           Initialized = false;   // device + managers up
 	void*          WindowHandle = nullptr;// SDL_Window* backing the surface
+#if KHG_TARGET_ANDROID
 	ANativeWindow* BoundWindow  = nullptr;// the ANativeWindow our current VkSurface was built from
+#endif
 
 	// --- Scene projection (219 has no SetSceneNode): recompute per Frame from FSceneNode ---
 	void  UpdateSceneNode( FSceneNode* Frame );

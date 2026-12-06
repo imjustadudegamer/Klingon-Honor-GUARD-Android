@@ -1,3 +1,4 @@
+#include <cstring>
 #include "vulkanbuilders.h"
 #include "vulkansurface.h"
 #include "vulkancompatibledevice.h"

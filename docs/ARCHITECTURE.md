@@ -118,3 +118,25 @@ out-of-bounds and use-after-free paths across the object, render, mesh, and plat
 > One known deeper item, intentionally deferred: the global name-table can grow unbounded across
 > very long sessions (transient objects), which can stress the 16-bit `FName` index family. The
 > save-corruption symptoms are mitigated, but the durable root-cause fix is still open.
+
+## Unified Android + Linux build
+
+`app/src/main/cpp/CMakeLists.txt` is the single native entry point for both targets. The
+platform is selected at configure time, never at runtime:
+
+- `KHG_TARGET_ANDROID=ON` / `KHG_TARGET_LINUX=OFF`: Gradle's `externalNativeBuild` passes this
+  for both Android ABIs.
+- `KHG_TARGET_LINUX=ON` / `KHG_TARGET_ANDROID=OFF`: `CMakePresets.json` passes this for the
+  Linux x86_64 build.
+
+Exactly one must be set; configuring both or neither is a fatal error. `Core`, `Engine`,
+`Render`, `IpDrv`, `Fire`, `NSDLDrv`, `NOpenALDrv`, `VulkanDrv` and `ZVulkan` are shared static
+libraries compiled from the same files for both targets. Android-only code (JNI, OBB paths,
+touch) and Linux-only code (XDG/portable roots, picker, crash handler, xdg-open) live under
+`platform/android` and `platform/linux`; `platform/common` holds the path/config contract.
+
+The Linux data root is read-only and user supplied. The writable user root holds the single
+`Unreal.ini`, `Save/`, `Cache/` and logs. On Android both are the OBB `Unreal/` root; on Linux
+they are separate, which keeps retail data untouched and makes Android/Linux save copying a
+plain file copy. The on-disk config keeps `SavePath=../Save` / `CachePath=../Cache`; runtime
+resolution uses the user root, never an absolute host path.

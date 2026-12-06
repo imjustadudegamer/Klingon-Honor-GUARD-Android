@@ -390,46 +390,7 @@ UBOOL UGameEngine::Browse( FURL URL, char* Error256 )
 	}
 	else if( (Option=URL.GetOption("load=",NULL))!=NULL )
 	{
-		// Handle restarting.
-		guard(LoadURL);
-		char Temp[256], Bare[64], Error256[256];
-		// [KHG] Android: FURL rejects the multi-slash '/' save path as Valid=0 (treats '/' as portal/trailing delimiters), so menu Load silently did nothing; parse a slash-FREE dummy (sets the "load" option + Valid), then point Map at the real file path directly so it is never re-parsed.
-		appSprintf( Bare, "Save%i.usa?load", appAtoi(Option) );
-		appSprintf( Temp, "%s" PATH_SEPARATOR "Save%i.usa", PATH(GSys->SavePath), appAtoi(Option) );
-		FURL LoadFileURL( &LastURL, Bare, TRAVEL_Partial );
-		LoadFileURL.Map = Temp;
-		if( LoadMap(LoadFileURL,NULL,Error256) )
-		{
-			// Copy the hub stack.
-			INT i;
-			for( i=0; i<GLevel->GetLevelInfo()->HubStackLevel; i++ )
-			{
-				char Src[256], Dest[256];
-				appSprintf( Src, "%s" PATH_SEPARATOR "Save%i%i.usa", PATH(GSys->SavePath), appAtoi(Option), i );
-				appSprintf( Dest, "%s" PATH_SEPARATOR "Game%i.usa", PATH(GSys->SavePath), i );
-				appCopyFile( Src, Dest );
-			}
-			while( 1 )
-			{
-				appSprintf( Temp, "%s" PATH_SEPARATOR "Game%i.usa", PATH(GSys->SavePath), i++ );
-				if( appFSize(Temp)<=0 )
-					break;
-				appUnlink( Temp );
-			}
-			LastURL = GLevel->URL;
-			// A save created by the original PC game carries a khg: URL while this
-			// port's config uses unreal: (or vice versa). Normalize the in-memory
-			// level URL so a later Travel builds a URL with the configured protocol
-			// instead of inheriting the save's and being mistaken for an external URL.
-			if( appStricmp(*LastURL.Protocol, *FURL::DefaultProtocol)!=0 )
-			{
-				LastURL.Protocol = FURL::DefaultProtocol;
-				GLevel->URL.Protocol = FURL::DefaultProtocol;
-			}
-			return 1;
-		}
-		else return 0;
-		unguard;
+		return LoadGame( appAtoi(Option) );
 	}
 
 	// Handle normal URL's.
@@ -1395,6 +1356,51 @@ void UGameEngine::Tick( FLOAT DeltaSeconds )
 //
 // Save the current game state to a file.
 //
+UBOOL UGameEngine::LoadGame( INT SaveIndex )
+{
+	guard(UGameEngine::LoadGame);
+	char Temp[256], Bare[64], Error256[256];
+	if( SaveIndex < 0 )
+		return 0;
+	// [KHG] FURL rejects a multi-slash '/' save path as Valid=0 (it treats '/'
+	// as a portal/trailing delimiter), so parse a slash-free dummy that sets the
+	// "load" option, then point Map at the real file path directly.
+	appSprintf( Bare, "Save%i.usa?load", SaveIndex );
+	appSprintf( Temp, "%s" PATH_SEPARATOR "Save%i.usa", PATH(GSys->SavePath), SaveIndex );
+	FURL LoadFileURL( &LastURL, Bare, TRAVEL_Partial );
+	LoadFileURL.Map = Temp;
+	if( !LoadMap(LoadFileURL,NULL,Error256) )
+		return 0;
+
+	// Copy the hub stack.
+	INT i;
+	for( i=0; i<GLevel->GetLevelInfo()->HubStackLevel; i++ )
+	{
+		char Src[256], Dest[256];
+		appSprintf( Src, "%s" PATH_SEPARATOR "Save%i%i.usa", PATH(GSys->SavePath), SaveIndex, i );
+		appSprintf( Dest, "%s" PATH_SEPARATOR "Game%i.usa", PATH(GSys->SavePath), i );
+		appCopyFile( Src, Dest );
+	}
+	while( 1 )
+	{
+		appSprintf( Temp, "%s" PATH_SEPARATOR "Game%i.usa", PATH(GSys->SavePath), i++ );
+		if( appFSize(Temp)<=0 )
+			break;
+		appUnlink( Temp );
+	}
+	LastURL = GLevel->URL;
+	// A save created by the original PC game carries a khg: URL while this
+	// port's config uses unreal: (or vice versa). Normalize the in-memory level
+	// URL so a later Travel uses the configured protocol.
+	if( appStricmp(*LastURL.Protocol, *FURL::DefaultProtocol)!=0 )
+	{
+		LastURL.Protocol = FURL::DefaultProtocol;
+		GLevel->URL.Protocol = FURL::DefaultProtocol;
+	}
+	return 1;
+	unguard;
+}
+
 void UGameEngine::SaveGame( INT Position )
 {
 	guard(UGameEngine::SaveGame);
