@@ -43,9 +43,9 @@ target_include_directories(${PROJECT_NAME}
 )
 
 if(USE_SDL)
-  if(ANDROID AND BUILD_STATIC)
+  if(BUILD_STATIC)
     # NSDLDrv is already pulled in via LINK_PACKAGES under --whole-archive.
-    # Linking it here as well makes lld see each NSDLClient symbol twice.
+    # Linking it here as well makes the linker see each NSDLDrv symbol twice.
     target_link_libraries(${PROJECT_NAME} ${SDL2_LIBRARY})
   else()
     target_link_libraries(${PROJECT_NAME} ${SDL2_LIBRARY} NSDLDrv)

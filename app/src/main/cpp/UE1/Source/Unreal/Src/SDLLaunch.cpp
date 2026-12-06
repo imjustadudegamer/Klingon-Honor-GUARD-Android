@@ -3276,7 +3276,7 @@ UEngine* InitEngine()
 	unguard;
 }
 
-#if defined(PLATFORM_ANDROID)
+#if defined(PLATFORM_ANDROID) || defined(KHG_TARGET_LINUX)
 // [KHG] UNREAL_ANDROID_INTRO_FMV_V1: play the user's own INTRO.AVI once before the main menu via the native playavi handler (the original used Windows VFW, broken on modern Windows); skippable, no-op if absent.
 extern "C" void UE1FMVBlackout( void );   // defined in NSDLDrv/Src/FMVPlayer.cpp
 static void UE1AndroidPlayIntroFMVOnce( UEngine* Engine )
@@ -3405,6 +3405,8 @@ void MainLoop( UEngine* Engine )
 	GIsRunning = 1;
 #if defined(PLATFORM_ANDROID)
 	GAndroidGameEngine = Engine;
+#endif
+#if defined(PLATFORM_ANDROID) || defined(KHG_TARGET_LINUX)
 	UE1AndroidPlayIntroFMVOnce( Engine );   // [KHG] intro FMV before the menu (UNREAL_ANDROID_INTRO_FMV_V1)
 	UE1AndroidShowMicroProseSplashOnce( Engine );   // [KHG] MicroProse splash after the intro (UNREAL_ANDROID_MICROPROSE_SPLASH_V1)
 #endif
