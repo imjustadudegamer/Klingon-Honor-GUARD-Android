@@ -24,6 +24,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQ_LEGACY_STORAGE = 2001;
+    private static final int REQ_NEARBY_WIFI = 2002;
     private static final int REQ_SELECT_UNREAL_FOLDER = 3001;
     private static final int REQ_SELECT_UNREAL_ZIP = 3002;
 
@@ -57,6 +58,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] { Manifest.permission.READ_EXTERNAL_STORAGE }, REQ_LEGACY_STORAGE);
             return;
         }
+        if (requestNearbyWifiIfNeeded()) return;
         continueStartup();
     }
 
@@ -64,6 +66,17 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         hideSystemUi();
+    }
+
+    private boolean requestNearbyWifiIfNeeded() {
+        // Android 13+ gates Wi-Fi level APIs (including the multicast lock used
+        // for LAN discovery) behind NEARBY_WIFI_DEVICES. Request it once at
+        // startup; denial must not block the game, direct-IP still works.
+        if (Build.VERSION.SDK_INT < 33) return false;
+        if (checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED)
+            return false;
+        requestPermissions(new String[] { Manifest.permission.NEARBY_WIFI_DEVICES }, REQ_NEARBY_WIFI);
+        return true;
     }
 
     private boolean needsLegacyStoragePermission() {
@@ -77,7 +90,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_LEGACY_STORAGE) continueStartup();
+        if (requestCode == REQ_LEGACY_STORAGE || requestCode == REQ_NEARBY_WIFI) continueStartup();
     }
 
     private void continueStartup() {

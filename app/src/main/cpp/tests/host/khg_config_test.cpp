@@ -25,6 +25,9 @@ int main()
 		"GameRenderDevice=SoftDrv.SoftwareRenderDevice\r\n"
 		"ServerActors[0]=Engine.TestActor\r\n"
 		"\r\n"
+		"[Engine.GameEngine]\r\n"
+		"ServerActors[0]=IpDrv.ServerBeacon\r\n"
+		"\r\n"
 		"[Klingons.KlingonHUD]\r\n"
 		"HudMode=2\r\n";
 	(void)!write(fd, fixture, strlen(fixture));
@@ -52,7 +55,7 @@ int main()
 	if (!contains(text, "InitialConnectTimeout=20.0")) { fprintf(stderr, "timeout missing\n"); rc = 9; }
 	if (!contains(text, "MaxTicksPerSecond=60")) { fprintf(stderr, "tick cap missing\n"); rc = 10; }
 	if (!contains(text, "BeaconPort=7776") || !contains(text, "ServerBeaconPort=7778")) { fprintf(stderr, "beacon ports missing\n"); rc = 11; }
-	if (!contains(text, "[Engine.GameEngine]") || !contains(text, "ServerActors[0]=IpDrv.ServerBeacon")) { fprintf(stderr, "server actors in wrong config section\n"); rc = 15; }
+	if (!contains(text, "[Engine.GameEngine]") || !contains(text, "ServerActors[0]=IpDrv.UdpBeacon")) { fprintf(stderr, "server actors in wrong config section\n"); rc = 15; }
 	if (!contains(text, "HudMode=2")) { fprintf(stderr, "unrelated row lost\n"); rc = 12; }
 
 	/* Idempotence: a second pass must not change a byte. */

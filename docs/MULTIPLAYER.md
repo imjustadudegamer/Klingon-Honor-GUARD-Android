@@ -38,8 +38,11 @@ port writes an atomic `.tmp` + `.bak` replacement that:
   `InitialConnectTimeout=20.0` (the 20 s value is a port requirement);
 - seeds `UdpBeacon` and forces the working ports `BeaconPort=7776`,
   `ServerBeaconPort=7778`, `BeaconProduct=KHG`;
-- adds the retail `IpDrv.ServerBeacon` to a free `ServerActors[N]` slot
-  (under `[Engine.GameEngine]`) without overwriting unrelated actors; the
+- adds `IpDrv.UdpBeacon` to a free `ServerActors[N]` slot (under
+  `[Engine.GameEngine]`) without overwriting unrelated actors; this base class
+  sends the port-only beacon payload the stock `ClientBeaconReceiver` parses
+  (the retail `ServerBeacon` sends the full IP:port URL, which the client
+  misreads as port 192); older `IpDrv.ServerBeacon` rows are migrated; the
   optional `UdpServerQuery` is not spawned because its next-available bind
   takes 7778 and would starve the beacon;
 - sets `DeathMatchGame MaxPlayers=8` / `InitialBots=0` only when absent or at

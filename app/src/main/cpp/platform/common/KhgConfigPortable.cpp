@@ -132,6 +132,22 @@ static void KhgForce(std::string& Text, const char* Section, const char* Key, co
 
 static bool KhgEnsureServerActor(std::string& Text, const char* Actor)
 {
+	/* Migrate the retail ServerBeacon class to the base UdpBeacon. ServerBeacon
+	   broadcasts the full "ip:port" URL, but the stock ClientBeaconReceiver
+	   parses the first token after the product as a port (so "192.168..." becomes
+	   port 192). UdpBeacon sends the port-only payload the client expects. */
+	if (strcmp(Actor, "IpDrv.UdpBeacon") == 0)
+	{
+		for (int i = 0; i < 16; ++i)
+		{
+			char Key[32];
+			snprintf(Key, sizeof(Key), "ServerActors[%d]", i);
+			std::string V;
+			if (KhgGet(Text, "Engine.GameEngine", Key, &V) &&
+			    strcasecmp(V.c_str(), "IpDrv.ServerBeacon") == 0)
+				KhgSet(Text, "Engine.GameEngine", Key, Actor);
+		}
+	}
 	for (int i = 0; i < 16; ++i)
 	{
 		char Key[32];
@@ -251,10 +267,10 @@ int KhgConfigRepairFile(const char* Path, char* Err, int ErrSize)
 	KhgForce(Text, "IpDrv.UdpBeacon", "BeaconPort", "7776");
 	KhgForce(Text, "IpDrv.UdpBeacon", "ServerBeaconPort", "7778");
 	KhgForce(Text, "IpDrv.UdpBeacon", "BeaconProduct", "KHG");
-	/* ServerBeacon is the retail LAN advertiser. Do not spawn UdpServerQuery:
-	   it binds GetServerPort() with bUseNextAvailable, i.e. 7778, and would
-	   prevent ServerBeacon from binding the beacon port. */
-	KhgEnsureServerActor(Text, "IpDrv.ServerBeacon");
+	/* UdpBeacon is the LAN advertiser used by the stock client parser. Do not
+	   spawn UdpServerQuery: it binds GetServerPort() with bUseNextAvailable,
+	   i.e. 7778, and would prevent the beacon from binding its port. */
+	KhgEnsureServerActor(Text, "IpDrv.UdpBeacon");
 
 	/* Do not write a host-absolute path or a platform-specific input row. */
 	if (Text == Original)

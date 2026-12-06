@@ -43,10 +43,11 @@ final class KhgConfigRepair {
         out = setIfAbsent(out, "IpServer.UdpServerUplink", "MasterServerPort", "27900");
         out = setIfAbsent(out, "IpServer.UdpServerUplink", "UpdateMinutes", "5");
 
-        // ServerBeacon is the retail LAN advertiser. UdpServerQuery is not
-        // spawned: it binds GetServerPort() with next-available and would take
-        // 7778, preventing ServerBeacon from binding the beacon port.
-        out = ensureServerActors(out, new String[] { "IpDrv.ServerBeacon" });
+        // UdpBeacon is the LAN advertiser used by the stock client parser.
+        // UdpServerQuery is not spawned: it binds GetServerPort() with
+        // next-available and would take 7778, preventing the beacon from
+        // binding its port.
+        out = ensureServerActors(out, new String[] { "IpDrv.UdpBeacon" });
 
         // DM only: a legacy 5-player/4-bot default is widened once; a deliberate
         // larger MaxPlayers or non-legacy InitialBots is preserved.
@@ -100,8 +101,17 @@ final class KhgConfigRepair {
         for (int i = 0; i < 16; i++)
             values.add(trim(getValue(text, "Engine.GameEngine", "ServerActors[" + i + "]")));
         List<Integer> free = new ArrayList<>();
-        for (int i = 0; i < 16; i++) if (values.get(i).isEmpty()) free.add(i);
         String out = text;
+        // Migrate the retail ServerBeacon class: it sends the full ip:port URL,
+        // but ClientBeaconReceiver reads the first token as the port. The base
+        // UdpBeacon sends the port-only payload the client expects.
+        for (int i = 0; i < 16; i++) {
+            if (values.get(i).equalsIgnoreCase("IpDrv.ServerBeacon")) {
+                values.set(i, "IpDrv.UdpBeacon");
+                out = setValue(out, "Engine.GameEngine", "ServerActors[" + i + "]", "IpDrv.UdpBeacon");
+            }
+            if (values.get(i).isEmpty()) free.add(i);
+        }
         for (String want : desired) {
             boolean present = false;
             for (String v : values) if (v.equalsIgnoreCase(want)) { present = true; break; }
