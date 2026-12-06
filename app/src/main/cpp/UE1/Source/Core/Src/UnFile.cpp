@@ -117,7 +117,7 @@ static UBOOL AndroidFileExistsReadableCI( const char* Dir, const char* Name )
 	UBOOL Found = false;
 	for( struct dirent* E = readdir( D ); E; E = readdir( D ) )
 	{
-		if( E->d_name && appStricmp( E->d_name, Name ) == 0 )
+		if( appStricmp( E->d_name, Name ) == 0 )
 		{
 			snprintf( Path, sizeof(Path), "%s/%s", Dir, E->d_name );
 			Found = AndroidFileExistsReadable( Path );

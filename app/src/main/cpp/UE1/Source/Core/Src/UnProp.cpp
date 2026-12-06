@@ -662,7 +662,7 @@ void UStructProperty::ExportTextItem( char* ValueStr, BYTE* PropertyValue, BYTE*
 			PropertyValue = (BYTE*)"";
 		if( !HumanReadable )
 			*ValueStr++ = 0x22;
-		for( PropertyValue; *PropertyValue!=0; PropertyValue++ )
+		for( ; *PropertyValue!=0; PropertyValue++ )
 		{
 			if( *PropertyValue>=32 && *PropertyValue<127 )
 				*ValueStr++ = *PropertyValue;

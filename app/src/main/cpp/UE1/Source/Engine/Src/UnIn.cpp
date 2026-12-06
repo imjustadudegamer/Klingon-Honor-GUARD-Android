@@ -346,6 +346,8 @@ UBOOL UInput::Process( FOutputDevice& Out, EInputKey iKey, EInputAction State, F
 				return 0;
 			KeyDownTable[iKey] = 0;
 			break;
+		default:
+			break;
 	}
 
 	// Make sure there is a binding.

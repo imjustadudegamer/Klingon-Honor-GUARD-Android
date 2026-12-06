@@ -733,7 +733,7 @@ void ULevel::Tick( ELevelTick TickType, FLOAT DeltaSeconds )
 			FActorLink* Link=NewlySpawned;
 			NewlySpawned=NULL;
 			Updated=0;
-			for( Link; Link; Link=Link->Next )
+			for( ; Link; Link=Link->Next )
 				if( Link->Actor && !Link->Actor->bDeleteMe )   // [KHG] guard: a newly-spawned actor can be destroyed during the main tick pass; the main loop above already null-checks Actors(iActor)
 					Updated += Link->Actor->Tick( DeltaSeconds, TickType );
 		}

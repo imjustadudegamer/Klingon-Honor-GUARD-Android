@@ -102,7 +102,7 @@ void UObject::ShutdownAfterError()
 UBOOL UObject::IsValid()
 {
 	guard(UObject::IsValid);
-	if( !this )
+	if( (UPTRINT)this == 0 )
 	{
 		debugf( NAME_Warning, "NULL object" );
 		return 0;
@@ -262,7 +262,7 @@ const char* UObject::GetFullName( char* Str ) const
 
 	// Return one of 8 circular results.
 	char* Result = Str ? Str : Results[i++ % ARRAY_COUNT(Results)];
-	if( this )
+	if( (UPTRINT)this != 0 )
 	{
 		appSprintf( Result, "%s ", GetClassName() );
 		GetPathName( NULL, Result + appStrlen( Result ) );
@@ -1085,7 +1085,7 @@ void FObjectManager::InitProperties( UClass* Class, BYTE* Data, INT DataCount, U
 	guard(FindDefaults);
 	if( !Defaults )
 	{
-		for( DefaultsClass; DefaultsClass; DefaultsClass=DefaultsClass->GetSuperClass() )
+		for( ; DefaultsClass; DefaultsClass=DefaultsClass->GetSuperClass() )
 		{
 			if( DefaultsClass->Defaults.Num() )
 			{
@@ -3315,7 +3315,7 @@ FPackageInfo::FPackageInfo( ULinkerLoad* InLinker )
 {
 	guard(FPackageInfo::FPackageInfo);
 	*URL = 0;
-	if( InLinker && InLinker->Filename && (InLinker->Summary.PackageFlags & PKG_AllowDownload) )
+	if( InLinker && (InLinker->Summary.PackageFlags & PKG_AllowDownload) )
 		appStrcpy( URL, InLinker->Filename );
 	unguard;
 }

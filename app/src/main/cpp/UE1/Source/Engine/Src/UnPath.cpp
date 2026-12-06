@@ -834,7 +834,7 @@ void FPathBuilder::createPathsFrom(FVector start)
 	unguard;
 }
 
-/* adjustPath()
+// adjustPath()
 adjust the left turn marker out from its corner
 FIXME - use farmoves instead of walk?
 
@@ -910,7 +910,7 @@ void FPathBuilder::adjustPath(INT iMarker)
 	unguard;
 }
 
-/* checkmergeSpot()
+// checkmergeSpot()
 worker function for mergePath()
 
 int FPathBuilder::checkmergeSpot(const FVector &spot, FPathMarker *path1, FPathMarker *path2)
@@ -996,7 +996,7 @@ int FPathBuilder::markReachableFromTwo(FPathMarker *path1, FPathMarker *path2)
 	unguard;
 }
 
-/* premergePath()
+// premergePath()
 look for other nearby nodes that are identical in terms of reachability, and merge these
 
 void FPathBuilder::premergePath(INT iMarker)
@@ -1085,7 +1085,7 @@ void FPathBuilder::premergePath(INT iMarker)
 	return;
 	unguard;
 }
-/* mergePath()
+// mergePath()
 examine reachable path nodes. Try to merge this pathnode with another pathnode.  
 Between it and every nearby reachable permanent pathnode, look for a point at which
 all beacon pathnodes reachable from either can be reached from this point 
@@ -1274,7 +1274,7 @@ void FPathBuilder::exploreWall(const FVector &moveDirection)
 	unguard;
 }
 
-/*
+//
 needPath()
 checks if any paths or markers marked reachable are no longer reachable from start
 if so, returns true
@@ -1315,7 +1315,7 @@ int FPathBuilder::sawNewLeft(const FVector &start)
 	return seen;
 	unguard;
 }
-/*
+//
 markReachable()
 marks all beacon paths and markers as reachable or not from start.
 
@@ -1334,7 +1334,7 @@ void FPathBuilder::markReachable(const FVector &start)
 	unguard;
 }
 
-/*
+//
 markLeftReachable()
 marks all left turn markers as reachable or not from start.
 
@@ -1374,7 +1374,7 @@ void FPathBuilder::markLeftReachable(const FVector &start)
 	return;
 	unguard;
 }
-/* oneWaypointTo()
+// oneWaypointTo()
 looks for a NEARBY permanent waypoint which will reach to upstream spot.  Since scout has just made a left turn,
 we are looking for a closeby waypoint which was also dropped as a result of the left turn (perhaps with
 a different collision radius).  
@@ -1399,7 +1399,7 @@ int FPathBuilder::oneWaypointTo(const FVector &upstreamSpot)
 	unguard;
 }
 
-/* addMarker()
+// addMarker()
 returns index to a new marker
 
 INT FPathBuilder::addMarker()
@@ -1756,7 +1756,7 @@ int FPathBuilder::angleNearThirty(FVector dir)
 	unguard;
 }
 
-/* tryPathThrough()
+// tryPathThrough()
 recursively try to find a path to destination from Waypoint that fits into the distance budget
 check budget first, since its cheaper than the reachability test
 
@@ -1794,7 +1794,7 @@ int FPathBuilder::tryPathThrough(FPathMarker *Waypoint, const FVector &Destinati
 	unguard;
 }
 
-/* findPathTo() -
+// findPathTo() -
 // iDest is no longer reachable from Scout's position, but was from oldPosition
 (because of some obstruction)  If the obstruction is marked, there is an almost straight path
 to iDest - look for that
@@ -1818,7 +1818,7 @@ int FPathBuilder::findPathTo(const FVector &Destination)
 	unguard;
 }
 
-/* checkLeft()
+// checkLeft()
 Worker function for checkLeftPassage()
 
 int FPathBuilder::checkLeft(FVector &leftDirection, FVector &currentDirection)
@@ -1854,7 +1854,7 @@ int FPathBuilder::checkLeft(FVector &leftDirection, FVector &currentDirection)
 	unguard;
 }
 
-/* checkLeftPassage()
+// checkLeftPassage()
 Looks for a left turn.  Returns 1 if left turn was made, zero otherwise.
 If possible, changes currentDirection, and moves Scout 
 FIXME - should it be based on normal of barrier to the left?
@@ -1943,7 +1943,7 @@ int FPathBuilder::outReachable(FVector start,FVector destination)
 	return result; 
 	unguard;
 }
-/* walkToward()
+// walkToward()
 walk Scout toward a point.  Returns 1 if Scout successfully moved
 
 inline int FPathBuilder::walkToward(const FVector &Destination, FLOAT Movesize)

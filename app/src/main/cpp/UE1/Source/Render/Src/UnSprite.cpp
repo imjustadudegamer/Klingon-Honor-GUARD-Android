@@ -548,7 +548,7 @@ void FDynamicFinalChunk::PreRender( UViewport* Viewport, FSceneNode* Frame, FSpa
 	// Add volumetrics to list.
 	if( Drawn )
 	{
-		for( Volumetrics; Volumetrics; Volumetrics=Volumetrics->Next )
+		for( ; Volumetrics; Volumetrics=Volumetrics->Next )
 		{
 			if( Volumetrics->Volumetric )
 			{

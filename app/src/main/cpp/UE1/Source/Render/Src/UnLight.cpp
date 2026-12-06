@@ -2275,7 +2275,7 @@ DWORD FLightManager::SetupForActor( FSceneNode* InFrame, AActor* InActor, FVolAc
 
 		// Volumetric occluding lights.
 		guardSlow(Vtrics);
-		for( Volumetrics; Volumetrics && LastLight<FinalLight; Volumetrics=Volumetrics->Next )
+		for( ; Volumetrics && LastLight<FinalLight; Volumetrics=Volumetrics->Next )
 		{
 			Result |= PF_RenderFog;
 			FLightInfo* Find;
