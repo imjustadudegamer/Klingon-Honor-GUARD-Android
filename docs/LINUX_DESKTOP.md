@@ -181,8 +181,11 @@ The implementation agent did not run the game. These checks are for the owner/te
   NVIDIA driver). The AppImage bundles only a loader fallback.
 - **No audio**: OpenAL Soft uses ALSA/PulseAudio/PipeWire. Check the host audio server; the
   engine logs the OpenAL error and continues without audio.
-- **AppImage does not start**: run with `--appimage-extract-and-run` to bypass FUSE. The image
-  is built on Ubuntu 22.04 for a glibc 2.35 floor.
+- **AppImage does not start**: run with `--appimage-extract-and-run` to bypass FUSE. The
+  locally built image in this worktree was linked on Ubuntu 24.04 and measures a
+  `GLIBC_2.38` floor (see the build-info sidecar); it therefore needs Ubuntu 24.04+ or a
+  current SteamOS. The CI workflow builds on `ubuntu-22.04` for a `GLIBC_2.35` floor, which
+  is the intended release baseline.
 - **Data root rejected**: the error names the missing file; the root must contain `System/` and
   `Maps/`, not just a folder with the same name.
 

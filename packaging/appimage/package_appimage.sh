@@ -270,6 +270,13 @@ write_info() {
     printf '%s %s AppImage build information\n' "$APP_NAME" "$VERSION"
     printf 'packaged: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     printf 'git: %s\n' "$GIT_SHA"
+    local glibc
+    glibc=$(for f in "$APPDIR/usr/bin/khg" "$APPDIR"/usr/lib/*.so*; do
+      [ -f "$f" ] || continue
+      objdump -T "$f" 2>/dev/null | grep -o 'GLIBC_[0-9.]*'
+    done | sort -V | tail -1)
+    printf 'max GLIBC required: %s (measured over khg and bundled libs)\n' "${glibc:-unknown}"
+    printf 'host build: %s\n' "$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" )"
     printf 'payload: usr/bin/khg; SDL2/OpenAL/FFmpeg bundled; no game data\n'
     printf 'libraries bundled: %s\n' "$(find "$APPDIR/usr/lib" -maxdepth 1 -type f -printf '%f ' 2>/dev/null)"
     printf 'the AppImage was not executed by this pipeline\n'
