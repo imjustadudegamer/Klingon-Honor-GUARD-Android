@@ -480,6 +480,31 @@ final class UnrealDataPaths {
         }
     }
 
+    // HUD default: the port ships HUD mode 2. Existing installs whose
+    // [Klingons.KlingonHUD] still carries the retail 1 (or the broken 5 copied
+    // by an older HUD-unification build) move to 2 exactly once. A deliberate
+    // 0/2/3/4 choice is preserved, and IntroNull's 5 is never touched.
+    private static void oneTimeHudDefault2V154(Context context, File systemDir) {
+        try {
+            if (context == null || systemDir == null) return;
+            android.content.SharedPreferences prefs = context.getSharedPreferences("khg_bootstrap", Context.MODE_PRIVATE);
+            final String KEY = "hudDefault2V154Done";
+            if (prefs.getBoolean(KEY, false)) return;
+            File ini = new File(systemDir, "Unreal.ini");
+            if (ini.isFile()) {
+                String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+                String updated = KhgConfigRepair.defaultHudModeTwo(text);
+                if (!updated.equals(text)) {
+                    writeIniAtomic(ini, updated);
+                    Log.i(TAG_CONFIG, "One-time HUD default repair (KlingonHUD/DMHudMode=2): " + ini.getAbsolutePath());
+                }
+            }
+            prefs.edit().putBoolean(KEY, true).apply();
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "One-time HUD default repair failed: " + t);
+        }
+    }
+
     // UNREAL_ANDROID_TOUCHLOOK_FIX_V096: one-time config fix for existing installs. Two parts:
     // (1) Clear bAlwaysMouseLook so touch/right-stick vertical look works. KHG's aim code gates on
     //     "bAlwaysMouseLook", and this port historically shipped bAlwaysMouseLook=True; we now ship it False
@@ -603,6 +628,7 @@ final class UnrealDataPaths {
             oneTimeDifficultyResetV095(context, systemDir);
             oneTimeTouchLookFixV096(context, systemDir);
             oneTimeHudModeFixV153(context, systemDir);
+            oneTimeHudDefault2V154(context, systemDir);
             reconstructSaveSlots(root);
             Log.i(TAG_CONFIG, "Config root: " + root.getAbsolutePath());
             Log.i(TAG_CONFIG, "Config file: " + new File(systemDir, "Unreal.ini").getAbsolutePath());

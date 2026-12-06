@@ -59,6 +59,24 @@ final class KhgConfigRepair {
         return out;
     }
 
+    /**
+     * Port default: HUD mode 2 (the compact combat HUD).  Existing installs
+     * that still carry the retail default 1, or the broken null mode 5 copied
+     * by an older build, are moved to 2 once.  A deliberate 0/2/3/4 choice is
+     * preserved, as is IntroNull's 5.
+     */
+    static String defaultHudModeTwo(String text) {
+        if (text == null) return "";
+        String out = text;
+        String hud = getValue(out, "Klingons.KlingonHUD", "HudMode");
+        if (hud == null || hud.trim().isEmpty() || atoi(hud) == 1 || atoi(hud) == 5)
+            out = setValue(out, "Klingons.KlingonHUD", "HudMode", "2");
+        String dm = getValue(out, "Klingons.KlingonHUD", "DMHudMode");
+        if (dm == null || dm.trim().isEmpty() || atoi(dm) == 1 || atoi(dm) == 5)
+            out = setValue(out, "Klingons.KlingonHUD", "DMHudMode", "2");
+        return out;
+    }
+
     static String migrateHudMode(String text) {
         if (text == null) return "";
         String out = text;

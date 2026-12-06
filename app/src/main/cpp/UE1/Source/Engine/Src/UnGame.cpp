@@ -1133,6 +1133,45 @@ INT UGameEngine::GetMaxTickRate()
 //
 // Update everything.
 //
+#if defined(PLATFORM_ANDROID)
+// KHG can restore a saved HUD actor whose HudMode is 5 (the intro/null value),
+// which renders no weapon/armour HUD until the player cycles the HUD setting.
+// On each new level/HUD, promote a null mode to the port default 2.  Only the
+// initial value is repaired: a deliberate later 5 is left alone.
+static AHUD* GAndroidLastHud = NULL;
+static ULevel* GAndroidLastHudLevel = NULL;
+static void AndroidDefaultHudMode( ULevel* Level, UClient* InClient )
+{
+	if( !Level || !InClient || !InClient->Viewports.Num() )
+	{
+		GAndroidLastHud = NULL;
+		GAndroidLastHudLevel = NULL;
+		return;
+	}
+	if( Level != GAndroidLastHudLevel )
+	{
+		GAndroidLastHudLevel = Level;
+		GAndroidLastHud = NULL;
+	}
+	APlayerPawn* P = Cast<APlayerPawn>( InClient->Viewports(0)->Actor );
+	if( !P || !P->myHUD )
+		return;
+	AHUD* H = P->myHUD;
+	if( H == GAndroidLastHud )
+		return;
+	GAndroidLastHud = H;
+	if( H->HudMode == 5 )
+		H->HudMode = 2;
+	UProperty* Dm = FindField<UProperty>( H->GetClass(), "DMHudMode" );
+	if( Dm && Dm->GetElementSize() >= (INT)sizeof(INT) )
+	{
+		INT* Value = (INT*)((BYTE*)H + Dm->Offset);
+		if( *Value == 5 )
+			*Value = 2;
+	}
+}
+#endif
+
 void UGameEngine::Tick( FLOAT DeltaSeconds )
 {
 	guard(UGameEngine::Tick);
@@ -1180,6 +1219,10 @@ void UGameEngine::Tick( FLOAT DeltaSeconds )
 	if( GNetTickHook )
 		GNetTickHook();
 	unguard;
+
+#if defined(PLATFORM_ANDROID)
+	AndroidDefaultHudMode( GLevel, Client );
+#endif
 
 	// Handle server travelling.
 	guard(ServerTravel);
