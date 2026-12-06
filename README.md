@@ -22,7 +22,9 @@ CD + patches, or an existing PC install) and you supply its data files yourself.
   including Mali (with driver-specific renderer workarounds) and Adreno.
 - **On-device FMV** — the intro movie, the MicroProse splash, mission briefings, and the
   decorated Klingon comm-frame cutscenes all decode and play through a bundled LGPL FFmpeg build.
-- **Save / load** — saving and loading game state works through the engine's hub/save system.
+- **Save / load** — saving and loading game state works through the engine's hub/save system,
+  including saves created by the original PC game (the KHG `khg:` URL scheme is recognized alongside
+  the configured protocol, so level-exit teleporters advance correctly).
 - **Touch screen controls and external gamepad support** — a console-FPS-style gamepad layout with ini-tunable stick sensitivity and a low-latency right-stick look filter.
 - **Handheld-friendly UI** — semi scalable 2D fonts and HUD for small high-DPI screens.
 - **In-app data import** — if no game data is found at launch, the app lets you pick your retail
