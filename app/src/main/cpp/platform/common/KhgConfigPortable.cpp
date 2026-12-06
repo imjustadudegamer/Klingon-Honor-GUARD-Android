@@ -272,6 +272,30 @@ int KhgConfigRepairFile(const char* Path, char* Err, int ErrSize)
 	   i.e. 7778, and would prevent the beacon from binding its port. */
 	KhgEnsureServerActor(Text, "IpDrv.UdpBeacon");
 
+	/* Desktop input defaults: the Android-derived template omitted KHG's PC
+	   weapon bindings and left CaptureMouse=False. Apply once so a later user
+	   rebind or display choice is preserved. */
+	if (Text.find("PcBindingsApplied") == std::string::npos)
+	{
+		KhgForce(Text, "NSDLDrv.NSDLClient", "CaptureMouse", "True");
+		KhgSetIfAbsent(Text, "Engine.Input", "0", "SwitchWeapon 10");
+		for (int i = 1; i <= 9; ++i)
+		{
+			char Key[8], Cmd[32];
+			snprintf(Key, sizeof(Key), "%d", i);
+			snprintf(Cmd, sizeof(Cmd), "SwitchWeapon %d", i);
+			KhgSetIfAbsent(Text, "Engine.Input", Key, Cmd);
+		}
+		KhgSetIfAbsent(Text, "Engine.Input", "MouseWheelDown", "NextWeapon");
+		KhgSetIfAbsent(Text, "Engine.Input", "MouseWheelUp", "PrevWeapon");
+		KhgSetIfAbsent(Text, "Engine.Input", "Slash", "NextWeapon");
+		KhgSetIfAbsent(Text, "Engine.Input", "GreyPlus", "NextWeapon");
+		KhgSetIfAbsent(Text, "Engine.Input", "GreyMinus", "PrevWeapon");
+		KhgSetIfAbsent(Text, "Engine.Input", "R", "ReloadWeapon");
+		KhgSetIfAbsent(Text, "Engine.Input", "Semicolon", "ThrowWeapon");
+		KhgForce(Text, "KHG.Linux", "PcBindingsApplied", "1");
+	}
+
 	/* Do not write a host-absolute path or a platform-specific input row. */
 	if (Text == Original)
 		return 1;

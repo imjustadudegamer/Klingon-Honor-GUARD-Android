@@ -169,9 +169,12 @@ The implementation agent did not run the game. These checks are for the owner/te
 2. With a valid data root, the main menu renders at 1280x720 and Alt+Enter toggles fullscreen.
 3. Keyboard/mouse and a gamepad navigate the menu; a hot-plugged gamepad is picked up.
    Mouse look is enabled by default (`bAlwaysMouseLook=True` in
-   `[Engine.PlayerPawn]`); Linux presents with FIFO vsync by default to avoid
-   tearing. Set `[VulkanDrv.VulkanRenderDevice] UseVSync=False` only if you
-   intentionally want uncapped presentation.
+   `[Engine.PlayerPawn]`) and mouse capture is on (`CaptureMouse=True`).
+   Weapon keys use the retail PC layout: `1`–`9`/`0` select weapons, mouse
+   wheel, `/`, and keypad `+`/`-` cycle, `R` reloads, `;` throws. Linux presents
+   with FIFO vsync by default to avoid tearing. Set
+   `[VulkanDrv.VulkanRenderDevice] UseVSync=False` only if you intentionally
+   want uncapped presentation.
 4. New game, weapon fire, damage and HUD work.
 5. Intro/briefing `.avi` cutscenes decode; audio is present.
 6. `--load-save 0` loads an Android `Save0.usa`; a new save is loadable back on Android.

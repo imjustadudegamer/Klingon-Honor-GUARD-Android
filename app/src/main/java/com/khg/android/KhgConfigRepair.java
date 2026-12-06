@@ -49,6 +49,18 @@ final class KhgConfigRepair {
         // binding its port.
         out = ensureServerActors(out, new String[] { "IpDrv.UdpBeacon" });
 
+        // PC/controller keyboard weapon bindings; set-if-absent preserves user rebinds.
+        out = setIfAbsent(out, "Engine.Input", "0", "SwitchWeapon 10");
+        for (int i = 1; i <= 9; i++)
+            out = setIfAbsent(out, "Engine.Input", String.valueOf(i), "SwitchWeapon " + i);
+        out = setIfAbsent(out, "Engine.Input", "MouseWheelDown", "NextWeapon");
+        out = setIfAbsent(out, "Engine.Input", "MouseWheelUp", "PrevWeapon");
+        out = setIfAbsent(out, "Engine.Input", "Slash", "NextWeapon");
+        out = setIfAbsent(out, "Engine.Input", "GreyPlus", "NextWeapon");
+        out = setIfAbsent(out, "Engine.Input", "GreyMinus", "PrevWeapon");
+        out = setIfAbsent(out, "Engine.Input", "R", "ReloadWeapon");
+        out = setIfAbsent(out, "Engine.Input", "Semicolon", "ThrowWeapon");
+
         // DM only: a legacy 5-player/4-bot default is widened once; a deliberate
         // larger MaxPlayers or non-legacy InitialBots is preserved.
         String maxPlayers = getValue(out, "Klingons.DeathMatchGame", "MaxPlayers");

@@ -57,6 +57,8 @@ int main()
 	if (!contains(text, "BeaconPort=7776") || !contains(text, "ServerBeaconPort=7778")) { fprintf(stderr, "beacon ports missing\n"); rc = 11; }
 	if (!contains(text, "[Engine.GameEngine]") || !contains(text, "ServerActors[0]=IpDrv.UdpBeacon")) { fprintf(stderr, "server actors in wrong config section\n"); rc = 15; }
 	if (!contains(text, "HudMode=2")) { fprintf(stderr, "unrelated row lost\n"); rc = 12; }
+	if (!contains(text, "CaptureMouse=True")) { fprintf(stderr, "mouse capture not enabled\n"); rc = 16; }
+	if (!contains(text, "1=SwitchWeapon 1") || !contains(text, "MouseWheelDown=NextWeapon")) { fprintf(stderr, "weapon bindings missing\n"); rc = 17; }
 
 	/* Idempotence: a second pass must not change a byte. */
 	std::string first = text;
