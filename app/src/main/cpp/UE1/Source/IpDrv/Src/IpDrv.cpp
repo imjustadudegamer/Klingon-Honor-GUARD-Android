@@ -48,11 +48,28 @@ void* ResolveThreadEntry( void* Arg )
 {
 	FResolveInfo* Info = (FResolveInfo*)Arg;
 	IpSetInt( Info->Addr, 0 );
-	HOSTENT* HostEnt = gethostbyname( Info->HostName ); 
-	if( HostEnt==NULL || HostEnt->h_addrtype!=PF_INET )
-		appSprintf( Info->Error, "Can't find host %s", Info->HostName );
+
+	// getaddrinfo is thread-safe; gethostbyname shares static hostent storage
+	// and can race a second detached lookup.
+	struct addrinfo Hints;
+	appMemset( &Hints, 0, sizeof(Hints) );
+	Hints.ai_family   = AF_INET;
+	Hints.ai_socktype = SOCK_DGRAM;
+	struct addrinfo* Result = NULL;
+	INT rc = getaddrinfo( Info->HostName, NULL, &Hints, &Result );
+	if( rc != 0 || !Result || !Result->ai_addr )
+	{
+		appSprintf( Info->Error, "Can't find host %s (%s)", Info->HostName, gai_strerror(rc) );
+	}
 	else
-		Info->Addr = *(in_addr*)( *HostEnt->h_addr_list );
+	{
+		Info->Addr = ((sockaddr_in*)Result->ai_addr)->sin_addr;
+	}
+	if( Result )
+		freeaddrinfo( Result );
+
+	// Publish ThreadId=0 last; a sweeper that observes 0 may free this object,
+	// so no member may be touched after this store.
 	Info->ThreadId = 0;
 	return 0;
 }

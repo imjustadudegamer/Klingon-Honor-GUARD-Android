@@ -54,11 +54,13 @@ struct FResolveInfo
 {
 	in_addr Addr;
 	volatile DWORD ThreadId;
+	volatile DWORD Orphaned;   // actor destroyed/cancelled while the thread was running
 	char    HostName[256];
 	char    Error[256];
 
 	FResolveInfo( const char* InHostName )
 	:	ThreadId( 1 )
+	,	Orphaned( 0 )
 	{
 		appMemset( &Addr, 0, sizeof(Addr) );
 		appStrcpy( HostName, InHostName );
@@ -77,6 +79,8 @@ BYTE KhgGetByteProp( UObject* Obj, const char* Name, BYTE Default=0 );
 void KhgSetByteProp( UObject* Obj, const char* Name, BYTE Value );
 FResolveInfo* KhgGetResolve( INT Handle );
 void KhgFreeResolve( INT Handle );
+void KhgAbandonResolve( INT Handle );
+void KhgSweepResolves();
 void KhgFireResolved( UObject* Link, DWORD Addr );
 void KhgFireResolveFailed( UObject* Link );
 

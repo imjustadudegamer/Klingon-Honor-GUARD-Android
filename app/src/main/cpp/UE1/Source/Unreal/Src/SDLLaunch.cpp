@@ -3275,7 +3275,10 @@ static void PlatformPreInit()
 #define MAX_PATH 1024
 static char GAndroidRootPath[MAX_PATH] = "";
 static volatile UBOOL GAndroidAppSuspended = false;
-static UEngine* GAndroidGameEngine = NULL;
+static UEngine* GAndroidGameEngine = NULL;   // game thread only
+static volatile INT GAndroidCancelRequest = 0;      // UI thread writes, game thread consumes
+static volatile INT GAndroidNetworkState = -1;      // UI thread writes, game thread consumes
+static volatile INT GAndroidHasPendingConnect = 0;  // game thread writes, UI thread reads
 static Uint32 GAndroidIgnoreQuitUntilTicks = 0;
 static INT GAndroidRunSerial = 0;
 
@@ -4031,15 +4034,14 @@ static void UE1AndroidShowMicroProseSplashOnce( UEngine* Engine )
 #endif
 
 #if defined(PLATFORM_ANDROID)
+// JNI/UI thread must never touch UGameEngine/GPendingLevel/viewports; those
+// belong to the game thread.  JNI only publishes a request flag here, and
+// MainLoop consumes it between Engine->Tick() calls.
 extern "C" int UE1AndroidCancelPending()
 {
-	if( !GAndroidGameEngine )
-		return 0;
-	UGameEngine* Game = Cast<UGameEngine>( GAndroidGameEngine );
-	if( Game && Game->HasPendingLevel() )
+	if( GAndroidHasPendingConnect )
 	{
-		Game->CancelPending();
-		__android_log_print( ANDROID_LOG_INFO, "UE1Net", "pending connect cancelled by user" );
+		GAndroidCancelRequest = 1;
 		return 1;
 	}
 	return 0;
@@ -4047,13 +4049,35 @@ extern "C" int UE1AndroidCancelPending()
 
 extern "C" void UE1AndroidOnNetworkChanged( int State )
 {
-	__android_log_print( ANDROID_LOG_INFO, "UE1Net", "network changed state=%d", State );
-	if( State == 0 && GAndroidGameEngine )
+	GAndroidNetworkState = State;
+#if !defined(NDEBUG)
+	__android_log_print( ANDROID_LOG_INFO, "UE1Net", "network changed state=%d (queued)", State );
+#endif
+}
+
+static void AndroidProcessMainThreadRequests( UEngine* Engine )
+{
+	// A lost network means an in-flight connect cannot complete; route it
+	// through the same game-thread cancel path.
+	if( GAndroidNetworkState == 0 )
 	{
-		UGameEngine* Game = Cast<UGameEngine>( GAndroidGameEngine );
-		if( Game )
-			Game->CancelPending();
+		GAndroidNetworkState = -1;
+		GAndroidCancelRequest = 1;
 	}
+	if( GAndroidCancelRequest )
+	{
+		GAndroidCancelRequest = 0;
+		UGameEngine* Game = Cast<UGameEngine>( Engine );
+		if( Game && Game->HasPendingLevel() )
+		{
+			Game->CancelPending();
+#if !defined(NDEBUG)
+			__android_log_print( ANDROID_LOG_INFO, "UE1Net", "pending connect cancelled on game thread" );
+#endif
+		}
+	}
+	UGameEngine* Game = Cast<UGameEngine>( Engine );
+	GAndroidHasPendingConnect = ( Game && Game->HasPendingLevel() ) ? 1 : 0;
 }
 #endif
 
@@ -4078,6 +4102,7 @@ void MainLoop( UEngine* Engine )
 		if( GAndroidAppSuspended )
 		{
 			SDL_PumpEvents();
+			AndroidProcessMainThreadRequests( Engine );
 			appSleep( 0.05 );
 			OldTime = appSeconds();
 			continue;
@@ -4087,6 +4112,9 @@ void MainLoop( UEngine* Engine )
 		DOUBLE NewTime = appSeconds();
 		Engine->Tick( NewTime - OldTime );
 		OldTime = NewTime;
+#if defined(PLATFORM_ANDROID)
+		AndroidProcessMainThreadRequests( Engine );
+#endif
 
 		// Enforce optional maximum tick rate.
 		INT MaxTickRate = Engine->GetMaxTickRate();
@@ -4098,6 +4126,8 @@ void MainLoop( UEngine* Engine )
 		}
 	}
 	GIsRunning = 0;
+	GAndroidGameEngine = NULL;
+	GAndroidHasPendingConnect = 0;
 	unguard;
 }
 
@@ -4207,6 +4237,10 @@ int main( int argc, const char** argv )
 	catch( ... )
 	{
 		// Crashed.
+#if defined(PLATFORM_ANDROID)
+		GAndroidGameEngine = NULL;
+		GAndroidHasPendingConnect = 0;
+#endif
 		try {HandleError();} catch( ... ) {}
 	}
 #endif

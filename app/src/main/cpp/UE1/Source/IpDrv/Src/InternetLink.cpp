@@ -78,11 +78,48 @@ FResolveInfo* KhgGetResolve( INT Handle )
 
 void KhgFreeResolve( INT Handle )
 {
-	if( Handle>0 && Handle<=GResolveInfos.Num() )
+	if( Handle<=0 || Handle>GResolveInfos.Num() )
+		return;
+	FResolveInfo* Info = GResolveInfos(Handle-1);
+	if( !Info )
+		return;
+	if( Info->ThreadId != 0 )
 	{
-		FResolveInfo* Info = GResolveInfos(Handle-1);
-		GResolveInfos(Handle-1) = NULL;
-		delete Info;
+		// The DNS thread may still write into this object; abandon it instead.
+		// KhgIpDrvTick sweeps orphaned entries once ThreadId reaches 0.
+		Info->Orphaned = 1;
+		return;
+	}
+	GResolveInfos(Handle-1) = NULL;
+	delete Info;
+}
+
+void KhgAbandonResolve( INT Handle )
+{
+	if( Handle<=0 || Handle>GResolveInfos.Num() )
+		return;
+	FResolveInfo* Info = GResolveInfos(Handle-1);
+	if( !Info )
+		return;
+	if( Info->ThreadId != 0 )
+	{
+		Info->Orphaned = 1;
+		return;
+	}
+	GResolveInfos(Handle-1) = NULL;
+	delete Info;
+}
+
+void KhgSweepResolves()
+{
+	for( INT i=0; i<GResolveInfos.Num(); i++ )
+	{
+		FResolveInfo* Info = GResolveInfos(i);
+		if( Info && Info->Orphaned && Info->ThreadId == 0 )
+		{
+			GResolveInfos(i) = NULL;
+			delete Info;
+		}
 	}
 }
 
@@ -158,11 +195,8 @@ void AInternetLink::execResolve( FFrame& Stack, BYTE*& Result )
 	INT Old = KhgGetIntProp( this, "PrivateResolveInfo", 0 );
 	if( Old )
 	{
-		FResolveInfo* OldInfo = KhgGetResolve( Old );
-		// Never delete a request while its thread is still running; leave it
-		// for the side-table slot to be reclaimed later.
-		if( OldInfo && OldInfo->ThreadId == 0 )
-			KhgFreeResolve( Old );
+		// Never delete a request while its DNS thread is still running.
+		KhgAbandonResolve( Old );
 		KhgSetIntProp( this, "PrivateResolveInfo", 0 );
 	}
 

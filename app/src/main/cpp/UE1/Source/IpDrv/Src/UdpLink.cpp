@@ -11,6 +11,13 @@
 
 #include "IpDrvPrivate.h"
 
+#if defined(NDEBUG) && !defined(KHG_NET_DIAG)
+#define KHGNET_INFO(...) ((void)0)
+#else
+#define KHGNET_INFO(...) debugf( NAME_Log, __VA_ARGS__ )
+#endif
+#define KHGNET_ERR(...) debugf( NAME_Log, __VA_ARGS__ )
+
 /*-----------------------------------------------------------------------------
 	Native state.
 -----------------------------------------------------------------------------*/
@@ -224,6 +231,9 @@ static UBOOL KhgIsUdpLink( UObject* Obj )
 
 void KhgIpDrvTick()
 {
+	// Reclaim abandoned requests whose DNS thread has finished.
+	KhgSweepResolves();
+
 	// Harvest resolver results first.
 	TArray<AActor*> Links;
 	for( TObjectIterator<AActor> It; It; ++It )
@@ -245,10 +255,13 @@ void KhgIpDrvTick()
 			FResolveInfo* Info = KhgGetResolve( Handle );
 			if( Info && Info->ThreadId == 0 )
 			{
-				if( *Info->Error )
-					KhgFireResolveFailed( A );
-				else
-					KhgFireResolved( A, ntohl( Info->Addr.s_addr ) );
+				if( !Info->Orphaned )
+				{
+					if( *Info->Error )
+						KhgFireResolveFailed( A );
+					else
+						KhgFireResolved( A, ntohl( Info->Addr.s_addr ) );
+				}
 				KhgSetIntProp( A, "PrivateResolveInfo", 0 );
 				KhgFreeResolve( Handle );
 			}
@@ -303,7 +316,9 @@ void KhgIpDrvOnActorDestroyed( AActor* Actor )
 		if( Handle )
 		{
 			KhgSetIntProp( Actor, "PrivateResolveInfo", 0 );
-			KhgFreeResolve( Handle );
+			// Mark orphaned if the DNS thread is still running; the tick sweeper
+			// frees it only after ThreadId reaches 0.
+			KhgAbandonResolve( Handle );
 		}
 		KhgCloseUdpState( Actor );
 		KhgSetIntProp( Actor, "Socket", 0 );
@@ -343,7 +358,7 @@ void AUdpLink::execBindPort( FFrame& Stack, BYTE*& Result )
 	INT Fd = (INT)socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
 	if( Fd < 0 )
 	{
-		debugf( NAME_Log, "[KHGNet] BindPort: socket failed (%s)", SocketError() );
+		KHGNET_ERR( "[KHGNet] BindPort: socket failed (%s)", SocketError() );
 		*(DWORD*)Result = 0;
 		return;
 	}
@@ -374,7 +389,7 @@ void AUdpLink::execBindPort( FFrame& Stack, BYTE*& Result )
 
 	if( !BoundPort )
 	{
-		debugf( NAME_Log, "[KHGNet] BindPort: bind %i failed (%s)", InPort, SocketError() );
+		KHGNET_ERR( "[KHGNet] BindPort: bind %i failed (%s)", InPort, SocketError() );
 		closesocket( Fd );
 		*(DWORD*)Result = 0;
 		return;
@@ -395,7 +410,7 @@ void AUdpLink::execBindPort( FFrame& Stack, BYTE*& Result )
 	FKhgUdpState* S = KhgEnsureUdpState( this );
 	S->Socket = Fd;
 
-	debugf( NAME_Log, "[KHGNet] BindPort requested=%i bound=%i next=%i class=%s", InPort, BoundPort, (INT)bUseNextAvailable, GetClass()->GetName() );
+	KHGNET_INFO( "[KHGNet] BindPort requested=%i bound=%i next=%i class=%s", InPort, BoundPort, (INT)bUseNextAvailable, GetClass()->GetName() );
 	*(DWORD*)Result = 1;
 	unguard;
 }
@@ -440,7 +455,7 @@ void AUdpLink::execSendText( FFrame& Stack, BYTE*& Result )
 
 	if( Sent < 0 )
 	{
-		debugf( NAME_Log, "[KHGNet] SendText to %u:%i failed (%s)", Addr.Addr, (INT)Addr.Port, SocketError() );
+		KHGNET_ERR( "[KHGNet] SendText to %u:%i failed (%s)", Addr.Addr, (INT)Addr.Port, SocketError() );
 		*(DWORD*)Result = 0;
 	}
 	else
