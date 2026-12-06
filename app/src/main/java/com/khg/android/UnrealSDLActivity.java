@@ -628,7 +628,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
         // --- action pills (index order is fixed; used for the state arrays) ---
         private static final int A_FIRE = 0, A_ALT = 1, A_SWITCH = 2, A_JUMP = 3, A_CROUCH = 4, A_COUNT = 5;
         private final float[]   aCx     = { 0.855f, 0.950f, 0.950f, 0.790f, 0.665f };
-        private final float[]   aCy     = { 0.770f, 0.640f, 0.520f, 0.930f, 0.930f };
+        private final float[]   aCy     = { 0.740f, 0.620f, 0.500f, 0.845f, 0.845f };
         private final float[]   aHw     = { 0.062f, 0.042f, 0.054f, 0.050f, 0.054f };
         private final float[]   aHh     = { 0.050f, 0.034f, 0.034f, 0.038f, 0.034f };
         private final int[]     aCol    = { LCARS_MARS, LCARS_ORANGE, LCARS_SUNFLOWER, LCARS_ICE, LCARS_VIOLET };
@@ -725,7 +725,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
                 boolean held = moveFinger != -1 || lookFinger != -1 || anyActionFinger();
                 if (!held && now - lastTouchMs > 4000L) return;
             }
-            drawGameplay(canvas, w, h, 209);
+            drawGameplay(canvas, w, h, 188);
         }
 
         private void drawGameplay(android.graphics.Canvas canvas, float w, float h, int alpha) {

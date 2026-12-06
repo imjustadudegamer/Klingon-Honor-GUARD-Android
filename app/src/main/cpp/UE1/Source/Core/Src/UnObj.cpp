@@ -738,6 +738,14 @@ static UBOOL UE1AndroidIsHudConfigKey( const char* Key )
 	&&	( !appStricmp( Key, "HudMode" ) || !appStricmp( Key, "Crosshair" ) );
 }
 
+// HudMode is per-HUD-class (KHG gameplay = 1, intro/null = 5, DM = 5).
+// Never unify it: copying the intro value into Klingons.KlingonHUD breaks the
+// in-game weapon/armour HUD. Crosshair is the one genuinely shared option.
+static UBOOL UE1AndroidIsUnifiedHudKey( const char* Key )
+{
+	return Key && !appStricmp( Key, "Crosshair" );
+}
+
 static const char* UE1AndroidHudConfigSections[] =
 {
 	"Klingons.KlingonHUD",
@@ -759,29 +767,28 @@ static const char* UE1AndroidHudConfigSections[] =
 
 static UBOOL UE1AndroidGetUnifiedHudConfigValue( const char* Key, char* Value, INT ValueSize, const char* Filename )
 {
-	if( !UE1AndroidIsHudConfigKey(Key) || !Value || ValueSize <= 0 )
+	if( !UE1AndroidIsUnifiedHudKey(Key) || !Value || ValueSize <= 0 )
 		return 0;
 
-	// Prefer the normal single-player/gameplay HUD sections as canonical source.
+	// Crosshair is shared across the menu/intro/gameplay HUDs. Prefer the normal
+	// gameplay HUD section, then fall back to any known HUD section.
 	if( GetConfigString( "Unreal.UnrealHUD", Key, Value, ValueSize, Filename ) )
 		return 1;
 	if( GetConfigString( "UnrealI.UnrealHUD", Key, Value, ValueSize, Filename ) )
 		return 1;
-
-	// Fallback for already existing configs where only an intro/menu HUD section
-	// has the latest value from a previous Android build.
 	for( INT i=0; i<ARRAY_COUNT(UE1AndroidHudConfigSections); ++i )
 		if( GetConfigString( UE1AndroidHudConfigSections[i], Key, Value, ValueSize, Filename ) )
 			return 1;
-
 	return 0;
 }
 
 static void UE1AndroidMirrorHudConfigValue( const char* Key, const char* Value, const char* Filename )
 {
-	if( !UE1AndroidIsHudConfigKey(Key) || !Value )
+	if( !UE1AndroidIsUnifiedHudKey(Key) || !Value )
 		return;
 
+	// Only Crosshair is shared. Never mirror HudMode: each HUD class keeps its
+	// own mode (KHG gameplay 1, intro/null 5, DM 5).
 	for( INT i=0; i<ARRAY_COUNT(UE1AndroidHudConfigSections); ++i )
 		SetConfigString( UE1AndroidHudConfigSections[i], Key, Value, Filename );
 }
@@ -838,13 +845,14 @@ void UObject::LoadConfig( FName Type, UClass* Class, const char* Filename )
 					Key = TempKey;
 				}
 				UClass* BaseClass = (It->PropertyFlags & CPF_GlobalConfig) ? It->GetOwnerClass() : Class;
-				if( GetConfigString( BaseClass->GetPathName(), Key, Value, ARRAY_COUNT(Value), Filename ) )
+				const UBOOL bOwnSectionHasKey = GetConfigString( BaseClass->GetPathName(), Key, Value, ARRAY_COUNT(Value), Filename );
+				if( bOwnSectionHasKey )
 					It->ImportText( Value, (BYTE*)this + It->Offset + i*It->GetElementSize(), 1 );
 
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
-				// Use one HUD option source across intro/menu HUDs and in-game HUDs.
-				// This avoids separate HUD Configuration values before and during play.
-				if( UE1AndroidIsHudConfigKey(Key) && UE1AndroidClassHasHudConfigKeys(Class) )
+				// Crosshair is shared; only fall back when this class's own section
+				// has no value. HudMode is never unified (per-HUD-class).
+				if( !bOwnSectionHasKey && UE1AndroidIsUnifiedHudKey(Key) && UE1AndroidClassHasHudConfigKeys(Class) )
 				{
 					char HudValue[1024]="";
 					if( UE1AndroidGetUnifiedHudConfigValue( Key, HudValue, ARRAY_COUNT(HudValue), Filename ) )
@@ -889,7 +897,7 @@ void UObject::SaveConfig( DWORD Flags, const char* Filename )
 				// The Android package set can use a menu/intro HUD before gameplay and
 				// another UnrealHUD package path in-game. Mirror only the known HUD
 				// option keys so both contexts keep one shared value.
-				if( UE1AndroidIsHudConfigKey(Key) && UE1AndroidClassHasHudConfigKeys(GetClass()) )
+				if( UE1AndroidIsUnifiedHudKey(Key) && UE1AndroidClassHasHudConfigKeys(GetClass()) )
 				{
 					UE1AndroidMirrorHudConfigValue( Key, Value, Filename );
 					bAndroidHudSyncNeeded = 1;

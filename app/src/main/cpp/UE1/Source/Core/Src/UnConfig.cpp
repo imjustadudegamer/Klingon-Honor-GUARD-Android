@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <errno.h>
 
 static int GUE1AndroidConfigAutosaveGuard = 0;
 
@@ -78,7 +82,18 @@ UBOOL FConfigFile::Read( const char* InFilename )
 #endif
 
 	FString Text;
-	if( appLoadFileToString( Text, InFilename ? InFilename : Filename ) )
+	UBOOL Loaded = appLoadFileToString( Text, InFilename ? InFilename : Filename );
+	if( !Loaded && InFilename )
+	{
+		char Bak[4096];
+		snprintf( Bak, sizeof(Bak), "%s.bak", InFilename );
+		if( appLoadFileToString( Text, Bak ) )
+		{
+			Loaded = 1;
+			__android_log_print( ANDROID_LOG_WARN, "UE1Config", "config recovered from backup: %s", Bak );
+		}
+	}
+	if( Loaded )
 	{
 		char* Ptr = &Text.GetCharArray()(0);
 		FSection* CurrentSection = NULL;
@@ -125,6 +140,112 @@ UBOOL FConfigFile::Read( const char* InFilename )
 }
 
 
+/*-----------------------------------------------------------------------------
+	Atomic config replacement.
+
+	Android can kill the process at any point; truncating the live Unreal.ini in
+	place can leave it empty/partial (the "config lost after a crash" failure).
+	Write a same-directory temp file, fsync it, snapshot the previous file to
+	.bak, then rename over the live file.  Read() falls back to .bak if the live
+	file is missing/unreadable.
+-----------------------------------------------------------------------------*/
+static UBOOL UE1AndroidFsyncDirFor( const char* Path )
+{
+	char Dir[4096];
+	appStrncpy( Dir, Path ? Path : "", ARRAY_COUNT(Dir)-1 );
+	char* Slash = strrchr( Dir, '/' );
+	if( !Slash )
+		return 0;
+	*Slash = 0;
+	INT Fd = open( Dir[0] ? Dir : ".", O_RDONLY );
+	if( Fd < 0 )
+		return 0;
+	UBOOL Ok = ( fsync( Fd ) == 0 );
+	close( Fd );
+	return Ok;
+}
+
+static UBOOL UE1AndroidCopyFileRaw( const char* Src, const char* Dst )
+{
+	FILE* In = fopen( Src, "rb" );
+	if( !In )
+		return 0;
+	FILE* Out = fopen( Dst, "wb" );
+	if( !Out )
+	{
+		fclose( In );
+		return 0;
+	}
+	char Buffer[8192];
+	size_t Got;
+	UBOOL Ok = 1;
+	while( ( Got = fread( Buffer, 1, sizeof(Buffer), In ) ) > 0 )
+	{
+		if( fwrite( Buffer, 1, Got, Out ) != Got )
+		{
+			Ok = 0;
+			break;
+		}
+	}
+	if( fflush( Out ) != 0 )
+		Ok = 0;
+	if( fsync( fileno( Out ) ) != 0 )
+		Ok = 0;
+	fclose( Out );
+	fclose( In );
+	if( !Ok )
+		unlink( Dst );
+	return Ok;
+}
+
+static UBOOL UE1AndroidAtomicWrite( const char* Path, const char* Data, INT Len )
+{
+	if( !Path || !*Path || Len < 0 )
+		return 0;
+
+	char Tmp[4096];
+	char Bak[4096];
+	snprintf( Tmp, sizeof(Tmp), "%s.tmp", Path );
+	snprintf( Bak, sizeof(Bak), "%s.bak", Path );
+
+	FILE* F = fopen( Tmp, "wb" );
+	if( !F )
+	{
+		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "atomic write: fopen %s failed errno=%d", Tmp, errno );
+		return 0;
+	}
+	UBOOL Ok = ( Len == 0 || fwrite( Data, 1, Len, F ) == (size_t)Len );
+	if( Ok && fflush( F ) != 0 )
+		Ok = 0;
+	if( Ok && fsync( fileno( F ) ) != 0 )
+		Ok = 0;
+	if( fclose( F ) != 0 )
+		Ok = 0;
+	if( !Ok )
+	{
+		unlink( Tmp );
+		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "atomic write: failed writing %s errno=%d", Tmp, errno );
+		return 0;
+	}
+
+	// Snapshot the previous good file before replacing it.  A failed backup must
+	// not block the real write, but is logged.
+	if( access( Path, F_OK ) == 0 )
+	{
+		if( !UE1AndroidCopyFileRaw( Path, Bak ) )
+			__android_log_print( ANDROID_LOG_WARN, "UE1Config", "atomic write: backup failed for %s", Path );
+	}
+
+	if( rename( Tmp, Path ) != 0 )
+	{
+		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "atomic write: rename %s -> %s failed errno=%d", Tmp, Path, errno );
+		unlink( Tmp );
+		return 0;
+	}
+	UE1AndroidFsyncDirFor( Path );
+	return 1;
+}
+
 UBOOL FConfigFile::Write( const char* InFilename )
 {
 	guard(FConfigFile::Write);
@@ -140,7 +261,6 @@ UBOOL FConfigFile::Write( const char* InFilename )
 	InFilename = UE1AndroidRemapConfigFilename( InFilename, AndroidConfigPath, sizeof(AndroidConfigPath), true );
 #endif
 
-	Dirty = false;
 	FString Text;
 	for( TIterator<FSection*> It(Sections); It; ++It )
 	{
@@ -150,7 +270,12 @@ UBOOL FConfigFile::Write( const char* InFilename )
 		Text.Appendf( "\r\n" );
 	}
 
-	UBOOL Ok = appSaveStringToFile( Text, InFilename );
+	const TArray<char>& Chars = Text.GetCharArray();
+	const char* Bytes = Chars.Num() > 0 ? &Chars(0) : "";
+	INT Len = Chars.Num() > 0 ? Chars.Num()-1 : 0;
+	UBOOL Ok = UE1AndroidAtomicWrite( InFilename, Bytes, Len );
+	if( Ok )
+		Dirty = false;
 
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	__android_log_print( ANDROID_LOG_INFO, "UE1Config", "FConfigFile::Write %s: %s", Ok ? "OK" : "FAILED", InFilename ? InFilename : "(null)" );
@@ -318,7 +443,7 @@ UBOOL FConfigCache::SetString( const char* Section, const char *Key, const char*
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	// Android can kill or background the process without the classic desktop shutdown path.
 	// Save the touched ini immediately so Options/Preferences changes survive even abrupt exits.
-	if( Result && Cfg && !GUE1AndroidConfigAutosaveGuard )
+	if( Result && Cfg && Cfg->Dirty && !GUE1AndroidConfigAutosaveGuard )
 	{
 		GUE1AndroidConfigAutosaveGuard = 1;
 		__android_log_print( ANDROID_LOG_INFO, "UE1Config", "Autosave touched config: %s", Cfg->Filename );

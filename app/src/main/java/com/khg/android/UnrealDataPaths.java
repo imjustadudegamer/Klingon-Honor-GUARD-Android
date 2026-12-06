@@ -268,11 +268,8 @@ final class UnrealDataPaths {
             try (InputStream in = context.getAssets().open(asset)) {
                 byte[] template = readAllBytes(in);
                 if (template.length == 0) return; // asset unreadable — do not destroy what little we have
-                // Overwrite in place: Files.write TRUNCATEs the existing inode, which succeeds even when the
-                // file was placed by another uid and we cannot unlink it. (delete() is a best-effort tidy-up
-                // that no longer gates the rewrite; a failed delete previously left a misleading "backed up" log.)
-                try { target.delete(); } catch (Throwable ignore) { /* fall through to overwrite */ }
-                Files.write(target.toPath(), template);
+                // Atomic replacement: temp + fsync + rename.  Never truncate the live file in place.
+                writeFileAtomic(target, template);
             }
             Log.w(TAG_CONFIG, "Unreal.ini failed integrity check (" + reason + "); "
                     + (backedUp ? "backed up to " + backup.getName() + " and " : "could not back up (proceeding), ")
@@ -293,8 +290,7 @@ final class UnrealDataPaths {
             if (target == null || !target.isFile()) return;
             if (target.canWrite()) return; // already writable by the app — nothing to do
             byte[] content = Files.readAllBytes(target.toPath());
-            target.delete(); // app owns the dir -> can remove a foreign-owned/read-only file
-            Files.write(target.toPath(), content);
+            writeFileAtomic(target, content); // app owns the dir -> rename can replace a foreign-owned file
             Log.w(TAG_CONFIG, "Unreal.ini was not app-writable; rewrote in place to reclaim ownership: "
                     + target.getAbsolutePath());
         } catch (Throwable t) {
@@ -405,7 +401,7 @@ final class UnrealDataPaths {
                     ? new String(Files.readAllBytes(target.toPath()), StandardCharsets.UTF_8)
                     : "";
             if (current.trim().length() == 0) {
-                Files.write(target.toPath(), template.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(target, template);
                 Log.w(TAG_CONFIG, "Unreal.ini was missing/empty; wrote full template: " + target.getAbsolutePath());
                 return;
             }
@@ -421,7 +417,7 @@ final class UnrealDataPaths {
                 healed++;
             }
             if (healed > 0) {
-                Files.write(target.toPath(), merged.toString().getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(target, merged.toString());
                 Log.w(TAG_CONFIG, "Healed incomplete Unreal.ini: merged " + healed
                         + " missing section(s): " + target.getAbsolutePath());
             }
@@ -448,13 +444,50 @@ final class UnrealDataPaths {
                 String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
                 String updated = setIniValue(text, "Engine.GameInfo", "Difficulty", "1");
                 if (!updated.equals(text)) {
-                    Files.write(ini.toPath(), updated.getBytes(StandardCharsets.UTF_8));
+                    writeIniAtomic(ini, updated);
                     Log.i(TAG_CONFIG, "One-time difficulty reset to Normal (1): " + ini.getAbsolutePath());
                 }
             }
             prefs.edit().putBoolean(KEY, true).apply();
         } catch (Throwable t) {
             Log.w(TAG_CONFIG, "One-time difficulty reset failed: " + t);
+        }
+    }
+
+    // UNREAL_ANDROID_HUDMODE_MIGRATION_V153: earlier builds unified HUD options by
+    // copying [Unreal.UnrealHUD] HudMode (5, intro/null) into every HUD section,
+    // including [Klingons.KlingonHUD] (gameplay is 1). Repair that once, leave
+    // [Klingons.KlingonHUDIntroNull] alone, and never touch it again so a later
+    // deliberate HudMode choice survives. Atomic write creates Unreal.ini.bak.
+    private static void oneTimeHudModeFixV153(Context context, File systemDir) {
+        try {
+            if (context == null || systemDir == null) return;
+            android.content.SharedPreferences prefs = context.getSharedPreferences("khg_bootstrap", Context.MODE_PRIVATE);
+            final String KEY = "hudModeMigrationV153Done";
+            if (prefs.getBoolean(KEY, false)) return;
+            File ini = new File(systemDir, "Unreal.ini");
+            if (ini.isFile()) {
+                String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+                String updated = text;
+                String khg = getIniValue(updated, "Klingons.KlingonHUD", "HudMode");
+                if (khg != null && khg.trim().equals("5"))
+                    updated = setIniValue(updated, "Klingons.KlingonHUD", "HudMode", "1");
+                // Legacy Unreal HUD sections were part of the bad mirror. KHG does not
+                // use them for gameplay, but restoring their stock 1 avoids re-seeding
+                // the old value if a future build ever reads them.
+                for (String section : new String[] { "Unreal.UnrealHUD", "UnrealI.UnrealHUD", "UnrealShare.UnrealHUD" }) {
+                    String v = getIniValue(updated, section, "HudMode");
+                    if (v != null && v.trim().equals("5"))
+                        updated = setIniValue(updated, section, "HudMode", "1");
+                }
+                if (!updated.equals(text)) {
+                    writeIniAtomic(ini, updated);
+                    Log.i(TAG_CONFIG, "One-time HUD mode repair (KlingonHUD=1, legacy HUDs=1): " + ini.getAbsolutePath());
+                }
+            }
+            prefs.edit().putBoolean(KEY, true).apply();
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "One-time HUD mode repair failed: " + t);
         }
     }
 
@@ -481,7 +514,7 @@ final class UnrealDataPaths {
                 String updated = setIniValue(text, "Engine.PlayerPawn", "bAlwaysMouseLook", "False");
                 updated = setIniValue(updated, "Engine.PlayerPawn", "MyAutoAim", "1.000000");
                 if (!updated.equals(text)) {
-                    Files.write(ini.toPath(), updated.getBytes(StandardCharsets.UTF_8));
+                    writeIniAtomic(ini, updated);
                     Log.i(TAG_CONFIG, "One-time touch-look fix (bAlwaysMouseLook=False, auto-aim OFF MyAutoAim=1): " + ini.getAbsolutePath());
                 }
             }
@@ -557,7 +590,7 @@ final class UnrealDataPaths {
                     .replace("DefaultServerGame=UnrealI.", "DefaultServerGame=Klingons.")
                     .replace("DefaultServerGame=UnrealShare.", "DefaultServerGame=Klingons.");
             if (!patched.equals(text)) {
-                Files.write(file.toPath(), patched.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(file, patched);
                 Log.i(TAG_CONFIG, "Patched retail v200 config package names: " + file.getAbsolutePath());
             }
         } catch (IOException ex) {
@@ -574,11 +607,13 @@ final class UnrealDataPaths {
             File systemDir = new File(root, "System");
             // UNREAL_ANDROID_SINGLE_INI_V151: Unreal.ini is the only config file — no User.ini stub is
             // seeded anymore (the engine never loads it).
+            restoreIniBackupIfNeeded(systemDir, "Unreal.ini");
             ensureConfigFile(systemDir, "Unreal.ini", new String[] { "Unreal.ini.default" }, "");
             ensureAndroidControllerDirectPatch(systemDir);
             removeObsoleteStrayInis(systemDir);
             oneTimeDifficultyResetV095(context, systemDir);
             oneTimeTouchLookFixV096(context, systemDir);
+            oneTimeHudModeFixV153(context, systemDir);
             reconstructSaveSlots(root);
             Log.i(TAG_CONFIG, "Config root: " + root.getAbsolutePath());
             Log.i(TAG_CONFIG, "Config file: " + new File(systemDir, "Unreal.ini").getAbsolutePath());
@@ -663,7 +698,7 @@ final class UnrealDataPaths {
             for (String[] kv : DEFAULT_INPUT_BINDINGS)
                 p = setIniValueIfAbsent(p, "Engine.Input", kv[0], kv[1]);
             if (!p.equals(text)) {
-                Files.write(file.toPath(), p.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(file, p);
                 Log.i(TAG_CONFIG, "Ensured [Engine.Input] default bindings: " + file.getAbsolutePath());
             }
         } catch (IOException ex) {
@@ -714,7 +749,7 @@ final class UnrealDataPaths {
             p = setIniValue(p, "Core.System", "Paths[3]", "../Sounds/*.uax");
             p = setIniValue(p, "Core.System", "Paths[4]", "../Music/*.umx");
             if (!p.equals(text)) {
-                Files.write(file.toPath(), p.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(file, p);
                 Log.i(TAG_CONFIG, "Repaired core engine config (URL/Paths): " + file.getAbsolutePath());
             }
         } catch (IOException ex) {
@@ -737,7 +772,7 @@ final class UnrealDataPaths {
             String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             String patched = setIniValue(text, "Engine.Engine", "Render", "Render.Render");
             if (!patched.equals(text)) {
-                Files.write(file.toPath(), patched.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(file, patched);
                 Log.i(TAG_CONFIG, "Repaired [Engine.Engine] Render module to Render.Render: " + file.getAbsolutePath());
             }
         } catch (IOException ex) {
@@ -770,7 +805,7 @@ final class UnrealDataPaths {
             patched = setIniValue(patched, "NSDLDrv.NSDLClient", "ScaleXYZ", "100.0");
             patched = setIniValue(patched, "NSDLDrv.NSDLClient", "ScaleRUV", "100.0");
             if (!patched.equals(text)) {
-                Files.write(file.toPath(), patched.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(file, patched);
                 Log.i(TAG_CONFIG, "Patched Android controller defaults: " + file.getAbsolutePath());
             }
         } catch (IOException ex) {
@@ -778,38 +813,102 @@ final class UnrealDataPaths {
         }
     }
 
+    // UNREAL_ANDROID_CONFIG_ATOMIC_V153: rewrite only the target row and keep
+    // every other byte (comments, blank lines, unknown keys, CRLF/LF) intact.
+    // This replaces the earlier normalize-whole-file implementation, which
+    // rewrote Unreal.ini on every boot even when no value changed.
+    private static java.util.List<String> iniLines(String text) {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') {
+                lines.add(text.substring(start, i + 1));
+                start = i + 1;
+            }
+        }
+        if (start < text.length()) lines.add(text.substring(start));
+        return lines;
+    }
+
+    private static String iniEol(String text) {
+        int n = text.indexOf('\n');
+        if (n > 0 && text.charAt(n - 1) == '\r') return "\r\n";
+        return "\n";
+    }
+
+    private static String iniBody(String line) {
+        int end = line.length();
+        while (end > 0 && (line.charAt(end - 1) == '\n' || line.charAt(end - 1) == '\r')) end--;
+        return line.substring(0, end);
+    }
+
+    private static String iniTerminator(String line) {
+        return line.substring(iniBody(line).length());
+    }
+
+    private static boolean isIniSection(String line, String section) {
+        String body = iniBody(line).trim();
+        return body.length() >= 2 && body.charAt(0) == '['
+                && body.charAt(body.length() - 1) == ']'
+                && body.substring(1, body.length() - 1).trim().equalsIgnoreCase(section);
+    }
+
+    private static boolean isIniHeader(String line) {
+        String body = iniBody(line).trim();
+        return body.length() >= 2 && body.charAt(0) == '[' && body.charAt(body.length() - 1) == ']';
+    }
+
+    private static boolean isIniKey(String line, String key) {
+        String body = iniBody(line).trim();
+        int eq = body.indexOf('=');
+        if (eq <= 0) return false;
+        return body.substring(0, eq).trim().equalsIgnoreCase(key);
+    }
+
     private static String setIniValue(String text, String section, String key, String value) {
         if (text == null) text = "";
-        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
-        String sectionHeader = "[" + section + "]";
-        java.util.regex.Pattern sectionPattern = java.util.regex.Pattern.compile("(?im)^\\[" + java.util.regex.Pattern.quote(section) + "\\]\\s*$");
-        java.util.regex.Matcher sectionMatcher = sectionPattern.matcher(normalized);
-        if (!sectionMatcher.find()) {
-            if (normalized.length() > 0 && !normalized.endsWith("\n")) normalized += "\n";
-            return normalized + "\n" + sectionHeader + "\n" + key + "=" + value + "\n";
+        String eol = iniEol(text);
+        java.util.List<String> lines = iniLines(text);
+        int header = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            if (isIniSection(lines.get(i), section)) { header = i; break; }
         }
-
-        int sectionStart = sectionMatcher.end();
-        java.util.regex.Pattern nextSectionPattern = java.util.regex.Pattern.compile("(?m)^\\[[^\\]]+\\]\\s*$");
-        java.util.regex.Matcher nextSectionMatcher = nextSectionPattern.matcher(normalized);
-        int sectionEnd = normalized.length();
-        while (nextSectionMatcher.find(sectionStart)) {
-            sectionEnd = nextSectionMatcher.start();
-            break;
+        if (header < 0) {
+            StringBuilder out = new StringBuilder(text);
+            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append(eol);
+            if (out.length() > 0) out.append(eol);
+            out.append('[').append(section).append(']').append(eol);
+            out.append(key).append('=').append(value).append(eol);
+            return out.toString();
         }
-
-        String before = normalized.substring(0, sectionStart);
-        String body = normalized.substring(sectionStart, sectionEnd);
-        String after = normalized.substring(sectionEnd);
-        java.util.regex.Pattern keyPattern = java.util.regex.Pattern.compile("(?im)^" + java.util.regex.Pattern.quote(key) + "\\s*=.*$");
-        java.util.regex.Matcher keyMatcher = keyPattern.matcher(body);
-        if (keyMatcher.find()) {
-            body = keyMatcher.replaceAll(java.util.regex.Matcher.quoteReplacement(key + "=" + value));
-        } else {
-            if (!body.endsWith("\n")) body += "\n";
-            body += key + "=" + value + "\n";
+        int end = lines.size();
+        for (int i = header + 1; i < lines.size(); i++) {
+            if (isIniHeader(lines.get(i))) { end = i; break; }
         }
-        return before + body + after;
+        int target = -1;
+        for (int i = header + 1; i < end; i++) {
+            if (isIniKey(lines.get(i), key)) { target = i; break; }
+        }
+        StringBuilder out = new StringBuilder(text.length() + 32);
+        boolean inserted = false;
+        for (int i = 0; i < lines.size(); i++) {
+            if (i == end && target < 0) {
+                // Insert before the next section header (or at EOF), using the local EOL.
+                if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append(eol);
+                out.append(key).append('=').append(value).append(eol);
+                inserted = true;
+            }
+            if (i == target) {
+                out.append(key).append('=').append(value).append(iniTerminator(lines.get(i)));
+            } else {
+                out.append(lines.get(i));
+            }
+        }
+        if (!inserted && target < 0) {
+            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append(eol);
+            out.append(key).append('=').append(value).append(eol);
+        }
+        return out.toString();
     }
 
     // UNREAL_ANDROID_RIGHTSTICK_DEFAULT_SENSITIVITY_V126: seed a default but PRESERVE a user-edited value.
@@ -817,18 +916,92 @@ final class UnrealDataPaths {
     // so the player can tune sensitivity/smoothing in Unreal.ini and have it persist across launches.
     private static String setIniValueIfAbsent(String text, String section, String key, String value) {
         if (text == null) text = "";
-        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
-        java.util.regex.Matcher sectionMatcher = java.util.regex.Pattern
-                .compile("(?im)^\\[" + java.util.regex.Pattern.quote(section) + "\\]\\s*$").matcher(normalized);
-        if (sectionMatcher.find()) {
-            int sectionStart = sectionMatcher.end();
-            java.util.regex.Matcher nextSection = java.util.regex.Pattern.compile("(?m)^\\[[^\\]]+\\]\\s*$").matcher(normalized);
-            int sectionEnd = nextSection.find(sectionStart) ? nextSection.start() : normalized.length();
-            String body = normalized.substring(sectionStart, sectionEnd);
-            if (java.util.regex.Pattern.compile("(?im)^" + java.util.regex.Pattern.quote(key) + "\\s*=.*$").matcher(body).find())
-                return text; // already present -> keep the player's value
+        java.util.List<String> lines = iniLines(text);
+        int header = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            if (isIniSection(lines.get(i), section)) { header = i; break; }
+        }
+        if (header >= 0) {
+            int end = lines.size();
+            for (int i = header + 1; i < lines.size(); i++) {
+                if (isIniHeader(lines.get(i))) { end = i; break; }
+            }
+            for (int i = header + 1; i < end; i++) {
+                if (isIniKey(lines.get(i), key)) return text; // keep the player's value
+            }
         }
         return setIniValue(text, section, key, value);
+    }
+
+    // Same-directory temp + fsync + rename, with a .bak snapshot.  The live
+    // Unreal.ini is never truncated in place; a crash leaves either the old
+    // file or the fully written replacement, and the previous good copy is
+    // recoverable from Unreal.ini.bak.
+    private static void writeIniAtomic(File target, String text) throws IOException {
+        writeFileAtomic(target, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeFileAtomic(File target, byte[] data) throws IOException {
+        if (target == null) throw new IOException("null config target");
+        File dir = target.getParentFile();
+        if (dir != null && !dir.exists() && !dir.mkdirs())
+            throw new IOException("could not create " + dir.getAbsolutePath());
+        File tmp = new File(dir, target.getName() + ".tmp");
+        File bak = new File(dir, target.getName() + ".bak");
+        if (target.isFile()) {
+            try {
+                Files.copy(target.toPath(), bak.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception ignored) {
+                // A backup failure must not block the real write.
+            }
+        }
+        FileOutputStream out = null;
+        try {
+            out = new FileOutputStream(tmp);
+            out.write(data);
+            out.flush();
+            out.getFD().sync();
+        } finally {
+            if (out != null) out.close();
+        }
+        boolean moved = tmp.renameTo(target);
+        if (!moved) {
+            try {
+                Files.move(tmp.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                moved = true;
+            } catch (Exception first) {
+                try {
+                    Files.move(tmp.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    moved = true;
+                } catch (IOException second) {
+                    tmp.delete();
+                    throw second;
+                }
+            }
+        }
+        if (!moved) {
+            tmp.delete();
+            throw new IOException("could not replace " + target.getAbsolutePath());
+        }
+    }
+
+    // Recover the previous good Unreal.ini if the live file vanished between the
+    // atomic write and the next boot.  The .bak is written before every replace.
+    private static void restoreIniBackupIfNeeded(File systemDir, String name) {
+        try {
+            File live = new File(systemDir, name);
+            File bak = new File(systemDir, name + ".bak");
+            if (!live.isFile() && bak.isFile()) {
+                byte[] data = Files.readAllBytes(bak.toPath());
+                writeFileAtomic(live, data);
+                Log.w(TAG_CONFIG, "Recovered " + name + " from " + bak.getName());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "Could not recover " + name + " from backup: " + t);
+        }
     }
 
     private static void ensureConfigFile(File systemDir, String targetName, String[] templateNames, String fallbackText) throws IOException {
@@ -846,11 +1019,8 @@ final class UnrealDataPaths {
                 return;
             }
         }
-        try (FileOutputStream out = new FileOutputStream(target)) {
-            if (fallbackText != null && fallbackText.length() > 0) out.write(fallbackText.getBytes("UTF-8"));
-            out.flush();
-            Log.i(TAG_CONFIG, targetName + " created from fallback: " + target.getAbsolutePath());
-        }
+        writeFileAtomic(target, (fallbackText != null ? fallbackText : "").getBytes(StandardCharsets.UTF_8));
+        Log.i(TAG_CONFIG, targetName + " created from fallback: " + target.getAbsolutePath());
     }
 
     private static void copyFile(File src, File dst) throws IOException {
@@ -932,7 +1102,7 @@ final class UnrealDataPaths {
                 recovered++;
             }
             if (!updated.equals(text)) {
-                Files.write(iniFile.toPath(), updated.getBytes(StandardCharsets.UTF_8));
+                writeIniAtomic(iniFile, updated);
                 Log.i(TAG_CONFIG, "Reconstructed " + recovered + " save-slot label(s) from Save/*.usa: " + iniFile.getAbsolutePath());
             }
         } catch (Throwable t) {
