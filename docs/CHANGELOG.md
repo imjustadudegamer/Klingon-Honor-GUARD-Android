@@ -17,6 +17,11 @@ and the per-release summaries; this file records the source-level changes.
   FFmpeg configuration strings.
 - **Clean-checkout build fix.** Track the libxmp `mod.h` loader header (it is
   ignored by libxmp's upstream `.gitignore` but required by the CMake build).
+- **Signing key changed.** The original release key was lost; 0.9.7 is the
+  first release signed with a new key. It requires a one-time
+  uninstall/reinstall. Back up the OBB `Android/obb/com.khg.android/Unreal`
+  folder (or at least `Unreal/Save`) before uninstalling, then copy it back
+  after installing 0.9.7. Future updates install normally.
 - Build with NDK `29.0.14206865`; APK `versionCode 11`, `versionName 0.9.7`.
 
 ## 0.9.6 and earlier
