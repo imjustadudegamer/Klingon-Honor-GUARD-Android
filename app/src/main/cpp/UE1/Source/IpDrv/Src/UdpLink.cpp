@@ -183,6 +183,9 @@ static void KhgFireReceivedText( UObject* Link, const FIpAddr& Addr, const char*
 {
 	if( !Link )
 		return;
+	if( appStrstr( Link->GetClass()->GetName(), "Beacon" ) || appStrstr( Link->GetClass()->GetName(), "ClientBeacon" ) )
+		debugf( NAME_Log, "[KHGNet] RecvText class=%s from=%u:%i payload='%s'",
+			Link->GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Text ? Text : "" );
 	struct { FIpAddr Addr; CHAR Text[240]; } Parms;
 	Parms.Addr = Addr;
 	appStrncpy( Parms.Text, Text ? Text : "", ARRAY_COUNT(Parms.Text) );
@@ -433,6 +436,12 @@ void AUdpLink::execSendText( FFrame& Stack, BYTE*& Result )
 		*(DWORD*)Result = 0;
 		return;
 	}
+
+	// Instrument the LAN beacon wire format on both Android and Linux. This is
+	// intentionally unconditional: discovery failures need the actual payload.
+	if( appStrstr( GetClass()->GetName(), "Beacon" ) || appStrstr( GetClass()->GetName(), "ClientBeacon" ) )
+		debugf( NAME_Log, "[KHGNet] SendText class=%s to=%u:%i payload='%s'",
+			GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Str );
 
 	INT Len = appStrlen( Str );
 	if( Len <= 0 || Addr.Port == 0 )

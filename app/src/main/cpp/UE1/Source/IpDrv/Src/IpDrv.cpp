@@ -497,6 +497,8 @@ UBOOL UTcpNetDriver::Init( UBOOL Connect, FNetworkNotify* InNotify, FURL& URL, c
 		if( Temp && appAtoi(Temp) )
 			ServerConnection->ByteLimit = appAtoi( Temp );
 		debugf( NAME_DevNet, "Opened socket to port %i, rate %i", URL.Port, ServerConnection->ByteLimit );
+		debugf( NAME_Log, "[KHGNet] Client connect target host=%s port=%i map=%s",
+			*URL.Host, (INT)URL.Port, *URL.Map );
 
 		// Crack the URL.
 		const char* s = *URL.Host;
@@ -641,6 +643,10 @@ void UTcpNetDriver::Tick()
 			if( Notify->NotifyAcceptingConnection()!=ACCEPTC_Accept )
 				continue;
 
+			debugf( NAME_Log, "[KHGNet] Incoming connection from %i.%i.%i.%i:%i",
+				IPBYTE(FromAddr.sin_addr, 1), IPBYTE(FromAddr.sin_addr, 2),
+				IPBYTE(FromAddr.sin_addr, 3), IPBYTE(FromAddr.sin_addr, 4),
+				(INT)ntohs(FromAddr.sin_port) );
 			// Create connection.
 			Connection = new UTcpipConnection( this, FromAddr, USOCK_Open, 0 );
 			char Temp[256];
