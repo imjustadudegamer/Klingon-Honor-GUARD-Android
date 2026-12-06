@@ -37,6 +37,20 @@ void CDECL FFrame::ScriptWarn( UBOOL Critical, char* Fmt, ... )
 	char TempStr[4096];
 	GET_VARARGS( TempStr, Fmt );
 	guard(ScriptWarn);
+	// During app/level teardown, KHG's scripted pawns can fire animation
+	// notifies after their target has been destroyed. "Accessed None" is then
+	// harmless teardown noise; keep it out of the user log but never suppress
+	// it during normal gameplay.
+	const UBOOL bTeardownAccessedNone =
+		!Critical
+	&&	!GIsStrict
+	&&	!appStricmp( Fmt, "Accessed None" )
+	&&	( GIsRequestingExit || GIsCriticalError );
+	if( bTeardownAccessedNone )
+	{
+		debugf( NAME_DevNet, "teardown Accessed None: %s", Object ? Object->GetFullName() : "null" );
+		return;
+	}
 	if( Critical || GIsStrict ) appErrorf
 	(
 		"%s (%s:%04X) %s",

@@ -155,6 +155,8 @@ static void KHGApplyAimAssist( APlayerPawn* P, FLOAT DeltaSeconds )
 UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 {
 	guard(AActor::Tick);
+	if( bDeleteMe )
+		return 0;
 
 	// Ignore actors in stasis
 	if ( bStasis 
@@ -227,8 +229,10 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 						Seconds   = Seconds * (AnimFrame - BestNotify->Time) / (AnimFrame - OldAnimFrame);
 						AnimFrame = BestNotify->Time;
 						UFunction* Function = FindFunction( BestNotify->Function );
-						if( Function )
+						if( Function && !bDeleteMe )
 							ProcessEvent( Function, NULL );
+						if( bDeleteMe )
+							break;
 						continue;
 					}
 				}
@@ -257,7 +261,7 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 				{
 					if( GetMainFrame()->LatentAction == EPOLL_FinishAnim )
 						bAnimFinished = 1;
-					if ( !bSimulatedPawn )
+					if ( !bSimulatedPawn && !bDeleteMe )
 						eventAnimEnd();
 				}
 			}
@@ -268,7 +272,7 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 				AnimFrame	 = AnimLast;
 				bAnimFinished = 1;
 				AnimRate      = 0.0;
-				if ( !bSimulatedPawn )
+				if ( !bSimulatedPawn && !bDeleteMe )
 					eventAnimEnd();
 				
 				if ( (RemoteRole < ROLE_SimulatedProxy) && !IsA(AWeapon::StaticClass) )
@@ -290,7 +294,7 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 				if( AnimRate == 0.0 )
 				{
 					bAnimFinished = 1;
-					if ( !bSimulatedPawn )
+					if ( !bSimulatedPawn && !bDeleteMe )
 						eventAnimEnd();
 				}
 			}
@@ -328,7 +332,8 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 				}
 
 				// Call timer routine with count of timer events that have passed.
-				eventTimer();
+				if( !bDeleteMe )
+					eventTimer();
 			}
 		}
 	}
@@ -404,7 +409,8 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 			}
 
 			// Call timer routine with count of timer events that have passed.
-			eventTimer();
+			if( !bDeleteMe )
+				eventTimer();
 		}
 
 		// Update LifeSpan.

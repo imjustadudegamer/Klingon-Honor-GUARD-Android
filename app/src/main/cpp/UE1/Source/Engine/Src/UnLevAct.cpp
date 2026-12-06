@@ -313,6 +313,29 @@ UBOOL ULevel::DestroyActor( AActor* ThisActor, UBOOL bNetForce )
 	check(Actors(iActor)==ThisActor);
 	Actors(iActor) = NULL;
 	ThisActor->bDeleteMe = 1;
+	// A destroyed actor must never fire another timer or animation notify.
+	ThisActor->TimerRate    = 0.0;
+	ThisActor->TimerCounter = 0.0;
+	ThisActor->AnimRate     = 0.0;
+	ThisActor->TweenRate    = 0.0;
+	unguard;
+
+	// Clear pawn AI references before the object is released. KHG's BireQT
+	// bite notifies run from animation frames and dereference Target without a
+	// None check; a target that dies mid-animation otherwise produces
+	// "Accessed None" spam (and a real potential null dereference in script).
+	guard(ClearPawnTargets);
+	for( INT i=0; i<Num(); i++ )
+	{
+		APawn* P = Cast<APawn>( Actors(i) );
+		if( P && P != ThisActor )
+		{
+			if( P->Target == ThisActor )
+				P->Target = NULL;
+			if( P->Enemy == ThisActor )
+				P->Enemy = NULL;
+		}
+	}
 	unguard;
 
 	// Do object destroy.
