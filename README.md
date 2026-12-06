@@ -52,6 +52,10 @@ Download the latest signed `app-release.apk` from the
 [**Releases**](../../releases) page,
 or build it yourself (see [Build](#build)).
 
+> **Development note:** LAN multiplayer is in the source tree and documented in
+> [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md). The published `v0.9.7` APK predates it;
+> use a source/debug build to test multiplayer.
+
 ### 2. Install it
 
 Copy the APK to your device and open it to install. You may need to enable *Install unknown
@@ -125,6 +129,11 @@ Then build:
 Prerequisite versions, SDK component install, and how to deploy/run on a device are in
 **[docs/BUILD.md](docs/BUILD.md)**.
 
+## More projects
+
+I work on other Android and Linux game ports too. You can find the rest on my
+[GitHub profile](https://github.com/imjustadudegamer).
+
 ## License & credits
 
 This is an **unofficial, non-commercial fan project**, not affiliated with or endorsed by Epic
@@ -150,5 +159,4 @@ Full attribution is in **[CREDITS.md](CREDITS.md)**; the full third-party licens
 - **[docs/RENDERER.md](docs/RENDERER.md)** — the Vulkan render device.
 - **[docs/FMV.md](docs/FMV.md)** — the cutscene / FMV system.
 - **[docs/CONTROLS.md](docs/CONTROLS.md)** — controller configuration reference.
-</content>
-</invoke>
+- **[docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)** — LAN multiplayer, ports, and current limits.
