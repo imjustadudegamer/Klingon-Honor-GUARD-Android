@@ -468,18 +468,7 @@ final class UnrealDataPaths {
             File ini = new File(systemDir, "Unreal.ini");
             if (ini.isFile()) {
                 String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
-                String updated = text;
-                String khg = getIniValue(updated, "Klingons.KlingonHUD", "HudMode");
-                if (khg != null && khg.trim().equals("5"))
-                    updated = setIniValue(updated, "Klingons.KlingonHUD", "HudMode", "1");
-                // Legacy Unreal HUD sections were part of the bad mirror. KHG does not
-                // use them for gameplay, but restoring their stock 1 avoids re-seeding
-                // the old value if a future build ever reads them.
-                for (String section : new String[] { "Unreal.UnrealHUD", "UnrealI.UnrealHUD", "UnrealShare.UnrealHUD" }) {
-                    String v = getIniValue(updated, section, "HudMode");
-                    if (v != null && v.trim().equals("5"))
-                        updated = setIniValue(updated, section, "HudMode", "1");
-                }
+                String updated = KhgConfigRepair.migrateHudMode(text);
                 if (!updated.equals(text)) {
                     writeIniAtomic(ini, updated);
                     Log.i(TAG_CONFIG, "One-time HUD mode repair (KlingonHUD=1, legacy HUDs=1): " + ini.getAbsolutePath());
@@ -748,6 +737,10 @@ final class UnrealDataPaths {
             p = setIniValue(p, "Core.System", "Paths[2]", "../Textures/*.utx");
             p = setIniValue(p, "Core.System", "Paths[3]", "../Sounds/*.uax");
             p = setIniValue(p, "Core.System", "Paths[4]", "../Music/*.umx");
+            // Existing installs predate the multiplayer config block.  This seeds
+            // the port-required sections/actors, enforces the 20 s connect timeout,
+            // and preserves comments, unknown rows and deliberate larger values.
+            p = KhgConfigRepair.repairMultiplayerConfig(p);
             if (!p.equals(text)) {
                 writeIniAtomic(file, p);
                 Log.i(TAG_CONFIG, "Repaired core engine config (URL/Paths): " + file.getAbsolutePath());
@@ -942,50 +935,7 @@ final class UnrealDataPaths {
     }
 
     private static void writeFileAtomic(File target, byte[] data) throws IOException {
-        if (target == null) throw new IOException("null config target");
-        File dir = target.getParentFile();
-        if (dir != null && !dir.exists() && !dir.mkdirs())
-            throw new IOException("could not create " + dir.getAbsolutePath());
-        File tmp = new File(dir, target.getName() + ".tmp");
-        File bak = new File(dir, target.getName() + ".bak");
-        if (target.isFile()) {
-            try {
-                Files.copy(target.toPath(), bak.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            } catch (Exception ignored) {
-                // A backup failure must not block the real write.
-            }
-        }
-        FileOutputStream out = null;
-        try {
-            out = new FileOutputStream(tmp);
-            out.write(data);
-            out.flush();
-            out.getFD().sync();
-        } finally {
-            if (out != null) out.close();
-        }
-        boolean moved = tmp.renameTo(target);
-        if (!moved) {
-            try {
-                Files.move(tmp.toPath(), target.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-                moved = true;
-            } catch (Exception first) {
-                try {
-                    Files.move(tmp.toPath(), target.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    moved = true;
-                } catch (IOException second) {
-                    tmp.delete();
-                    throw second;
-                }
-            }
-        }
-        if (!moved) {
-            tmp.delete();
-            throw new IOException("could not replace " + target.getAbsolutePath());
-        }
+        KhgAtomicFile.write(target, data);
     }
 
     // Recover the previous good Unreal.ini if the live file vanished between the

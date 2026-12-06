@@ -27,6 +27,27 @@ session.
 If a connection cannot be established, the game returns to the menu after a
 short timeout. Press **Back** to cancel a connection attempt immediately.
 
+## Existing installs are repaired on launch
+
+An `Unreal.ini` created before multiplayer has no `[IpDrv.TcpNetDriver]`,
+`[IpDrv.UdpBeacon]`, or `ServerActors`; without the repair it would keep the
+compiled 120 s connect timeout and never advertise a LAN game. On launch the
+port writes an atomic `.tmp` + `.bak` replacement that:
+
+- seeds the `TcpNetDriver` values and **always enforces**
+  `InitialConnectTimeout=20.0` (the 20 s value is a port requirement);
+- seeds `UdpBeacon` and forces the working ports `BeaconPort=7776`,
+  `ServerBeaconPort=7778`, `BeaconProduct=KHG`;
+- adds `IpDrv.UdpBeacon`, `IpServer.UdpServerQuery`, `IpServer.UdpServerUplink`
+  to free `ServerActors[N]` slots without overwriting unrelated actors;
+- sets `DeathMatchGame MaxPlayers=8` / `InitialBots=0` only when absent or at
+  the legacy 5/4 defaults, so a deliberate larger value survives;
+- preserves comments, unknown rows, and line endings; one-time HUD repair uses
+  the same atomic path.
+
+If you need to keep a different connect timeout, set it after launch; the next
+launch re-enforces 20 s.
+
 ## Ports and firewalls
 
 | Purpose | Protocol | Port |
