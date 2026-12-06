@@ -52,12 +52,69 @@ hosting over mobile data.
 - **Different game data:** both devices must use the same KHG data/version.
   The server rejects incompatible packages before loading the map.
 
+## Optional self-hosted master list
+
+There is no hosted public master. If you run one, `tools/khg_master.py` is a
+dependency-free reference (UDP heartbeat receiver + HTTP text list):
+
+```bash
+python3 tools/khg_master.py --udp-port 27900 --http-port 8080
+```
+
+On the host's `Unreal.ini` (the OBB `System/Unreal.ini`), enable the uplink:
+
+```ini
+[IpServer.UdpServerUplink]
+DoUplink=True
+MasterServerAddress=<master-LAN-IP>
+MasterServerPort=27900
+UpdateMinutes=5
+```
+
+On clients, point the optional master-list reader at it:
+
+```ini
+[KHG.Master]
+Url=http://<master-LAN-IP>:8080/servers
+```
+
+The reader fills only **empty** Favorites slots, so the player's own favorites
+always win. This is direct-IP infrastructure: the master must be reachable by
+both the host (UDP 27900) and clients (HTTP 8080), and the host still needs UDP
+7777 forwarded for internet play. It is not a NAT-traversal or relay service.
+
+## Dedicated / headless server (experimental)
+
+The branch includes `KhgServerActivity` in a separate `:server` process using
+SDL dummy video/audio and `-server DR01?Game=Klingons.DeathMatchGame?Listen`.
+It is not reachable from the normal launcher; the intended launch path is:
+
+```bash
+adb shell am start -n com.khg.android/.MainActivity --ez khg_server true
+```
+
+This path has not been runtime-validated. Android may pause/kill a headless
+server when the screen turns off; a foreground service is still required for
+reliable background hosting.
+
+## HUD visual check (needs a screenshot)
+
+`HudMode` is per HUD class again (`Klingons.KlingonHUD=1`, intro/null `5`,
+`DMHudMode=5`), only `Crosshair` is shared, and the touch action pills were
+moved off the bottom weapon/ammo/armour strip.  If the HUD still looks wrong on
+a device, the remaining likely variable is the global `UIScale` (currently
+`2.0` in `[Unreal.UnrealOptionsMenu]`): KHG's HUD was authored for a 4:3
+640x480 canvas and `UIScale` also drives the menu/text scale.  Try
+`UIScale=1.75` or `1.5` for a visual comparison before changing native code;
+the HUD-scale/menu-scale split needs a screenshot to tune correctly.
+
 ## Current limits
 
-- IPv4 LAN and direct-IP internet play; no built-in master server or NAT
-  traversal yet.
-- Listen server only (the host renders and plays); no headless dedicated
-  server UI yet.
+- IPv4 LAN and direct-IP internet play; optional self-hosted master list
+  (`tools/khg_master.py`), but no hosted public master and no NAT traversal or
+  relay yet.
+- Listen server is the supported path. A headless `KhgServerActivity` is
+  experimental and needs a foreground service for reliable background hosting.
 - Deathmatch first. Team modes and cooperative campaign play are not yet
   validated for multiplayer.
 - No voice chat; use the in-game text chat.

@@ -1004,6 +1004,59 @@ final class UnrealDataPaths {
         }
     }
 
+    // ---- Optional HTTP master list ------------------------------------------------
+    // Server writes heartbeat via IpServer.UdpServerUplink; a self-hosted master
+    // (tools/khg_master.py) exposes one "ip:port|name" line per server.  We only
+    // fill EMPTY favorite slots, so a player's own favorites always win.
+    static String getMasterUrl(File root) {
+        try {
+            File ini = new File(root, "System/Unreal.ini");
+            if (!ini.isFile()) return "";
+            String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+            String url = getIniValue(text, "KHG.Master", "Url");
+            return url == null ? "" : url.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    static synchronized void mergeMasterServers(File root, java.util.List<String> entries) {
+        if (root == null || entries == null || entries.isEmpty()) return;
+        try {
+            File ini = new File(root, "System/Unreal.ini");
+            if (!ini.isFile()) return;
+            String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+            String updated = text;
+            int added = 0;
+            for (String raw : entries) {
+                if (raw == null) continue;
+                String line = raw.trim();
+                if (line.isEmpty()) continue;
+                int bar = line.indexOf('|');
+                String addr = (bar >= 0 ? line.substring(0, bar) : line).trim();
+                String alias = (bar >= 0 ? line.substring(bar + 1) : line).trim();
+                if (!addr.matches("[A-Za-z0-9._-]+:[0-9]{1,5}")) continue;
+                if (alias.isEmpty()) alias = addr;
+                for (int i = 0; i < 12; i++) {
+                    String fav = getIniValue(updated, "Klingons.KlingonMenuFavorites", "Favorites[" + i + "]");
+                    if (fav != null && !fav.trim().isEmpty() && !fav.trim().equalsIgnoreCase("..Empty.."))
+                        continue;
+                    updated = setIniValue(updated, "Klingons.KlingonMenuFavorites", "Favorites[" + i + "]", addr);
+                    updated = setIniValue(updated, "Klingons.KlingonMenuFavorites", "Aliases[" + i + "]", alias);
+                    added++;
+                    break;
+                }
+                if (added >= 12) break;
+            }
+            if (!updated.equals(text)) {
+                writeIniAtomic(ini, updated);
+                Log.i(TAG_CONFIG, "Merged " + added + " master server(s) into empty favorites: " + ini.getAbsolutePath());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "Could not merge master server list: " + t);
+        }
+    }
+
     private static void ensureConfigFile(File systemDir, String targetName, String[] templateNames, String fallbackText) throws IOException {
         if (!systemDir.exists() && !systemDir.mkdirs()) Log.w(TAG_CONFIG, "Could not create System directory: " + systemDir.getAbsolutePath());
         final File target = new File(systemDir, targetName);

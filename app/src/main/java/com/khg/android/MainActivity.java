@@ -36,6 +36,23 @@ public class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         hideSystemUi();
 
+        // Optional dedicated/listen-server launch path (not the normal launcher):
+        //   adb shell am start -n com.khg.android/.MainActivity --ez khg_server true
+        // The server activity lives in the :server process and uses dummy SDL
+        // video/audio; it still needs a foreground-service path for screen-off.
+        if (getIntent() != null && getIntent().getBooleanExtra("khg_server", false)) {
+            File root = UnrealDataPaths.findBestUnrealRoot(this);
+            if (root != null && UnrealDataPaths.hasRequiredData(root, true)) {
+                UnrealDataPaths.ensureWritableConfigFiles(this, root);
+                Intent server = new Intent(this, KhgServerActivity.class);
+                server.putExtra(UnrealDataPaths.EXTRA_UNREAL_ROOT, root.getAbsolutePath());
+                startActivity(server);
+                finish();
+                return;
+            }
+            android.util.Log.w(UnrealDataPaths.TAG_STARTUP, "khg_server requested but no game data found");
+        }
+
         if (needsLegacyStoragePermission()) {
             requestPermissions(new String[] { Manifest.permission.READ_EXTERNAL_STORAGE }, REQ_LEGACY_STORAGE);
             return;
@@ -71,6 +88,7 @@ public class MainActivity extends Activity {
 
         if (UnrealDataPaths.hasRequiredData(selectedRoot, true)) {
             android.util.Log.i(UnrealDataPaths.TAG_STARTUP, "data check OK root=" + selectedRoot.getAbsolutePath());
+            KhgMasterClient.refreshAsync(this, selectedRoot); // no-op unless [KHG.Master] Url is set
             launchGame(selectedRoot);
             return;
         }
