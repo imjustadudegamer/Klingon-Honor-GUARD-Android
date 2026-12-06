@@ -43,9 +43,10 @@ final class KhgConfigRepair {
         out = setIfAbsent(out, "IpServer.UdpServerUplink", "MasterServerPort", "27900");
         out = setIfAbsent(out, "IpServer.UdpServerUplink", "UpdateMinutes", "5");
 
-        out = ensureServerActors(out, new String[] {
-                "IpDrv.UdpBeacon", "IpServer.UdpServerQuery", "IpServer.UdpServerUplink"
-        });
+        // ServerBeacon is the retail LAN advertiser. UdpServerQuery is not
+        // spawned: it binds GetServerPort() with next-available and would take
+        // 7778, preventing ServerBeacon from binding the beacon port.
+        out = ensureServerActors(out, new String[] { "IpDrv.ServerBeacon" });
 
         // DM only: a legacy 5-player/4-bot default is widened once; a deliberate
         // larger MaxPlayers or non-legacy InitialBots is preserved.

@@ -251,9 +251,10 @@ int KhgConfigRepairFile(const char* Path, char* Err, int ErrSize)
 	KhgForce(Text, "IpDrv.UdpBeacon", "BeaconPort", "7776");
 	KhgForce(Text, "IpDrv.UdpBeacon", "ServerBeaconPort", "7778");
 	KhgForce(Text, "IpDrv.UdpBeacon", "BeaconProduct", "KHG");
-	KhgEnsureServerActor(Text, "IpDrv.UdpBeacon");
-	KhgEnsureServerActor(Text, "IpServer.UdpServerQuery");
-	KhgEnsureServerActor(Text, "IpServer.UdpServerUplink");
+	/* ServerBeacon is the retail LAN advertiser. Do not spawn UdpServerQuery:
+	   it binds GetServerPort() with bUseNextAvailable, i.e. 7778, and would
+	   prevent ServerBeacon from binding the beacon port. */
+	KhgEnsureServerActor(Text, "IpDrv.ServerBeacon");
 
 	/* Do not write a host-absolute path or a platform-specific input row. */
 	if (Text == Original)

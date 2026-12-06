@@ -38,8 +38,10 @@ port writes an atomic `.tmp` + `.bak` replacement that:
   `InitialConnectTimeout=20.0` (the 20 s value is a port requirement);
 - seeds `UdpBeacon` and forces the working ports `BeaconPort=7776`,
   `ServerBeaconPort=7778`, `BeaconProduct=KHG`;
-- adds `IpDrv.UdpBeacon`, `IpServer.UdpServerQuery`, `IpServer.UdpServerUplink`
-  to free `ServerActors[N]` slots without overwriting unrelated actors;
+- adds the retail `IpDrv.ServerBeacon` to a free `ServerActors[N]` slot
+  (under `[Engine.GameEngine]`) without overwriting unrelated actors; the
+  optional `UdpServerQuery` is not spawned because its next-available bind
+  takes 7778 and would starve the beacon;
 - sets `DeathMatchGame MaxPlayers=8` / `InitialBots=0` only when absent or at
   the legacy 5/4 defaults, so a deliberate larger value survives;
 - preserves comments, unknown rows, and line endings; one-time HUD repair uses
@@ -55,7 +57,7 @@ launch re-enforces 20 s.
 | Game traffic | UDP | 7777 |
 | LAN beacon (server listen) | UDP | 7778 |
 | LAN beacon (client reply) | UDP | 7776 |
-| Server query (optional) | UDP | 7779 (next free after 7777/7778) |
+| Server query (optional, not spawned by default) | UDP | 7777 next-free (can take 7778) |
 
 For LAN play, allow UDP 7776–7778 on the host device and turn off Wi-Fi
 **AP/client isolation** on the router. For internet play, forward UDP **7777**
