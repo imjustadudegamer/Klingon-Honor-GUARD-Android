@@ -1199,10 +1199,31 @@ void UGameEngine::Tick( FLOAT DeltaSeconds )
 	guard(TickLevel);
 	GameCycles=0;
 	uclock(GameCycles);
+	// Auto Aim is a single-player option: suppress the retail MyAutoAim
+	// correction for every player pawn while a networked level ticks, then
+	// restore the configured values. This never changes the saved setting.
+	TArray<APlayerPawn*> NetAimPawns;
+	TArray<FLOAT> NetAimSaved;
+	if( GLevel && GLevel->GetLevelInfo()->NetMode != NM_Standalone )
+	{
+		for( APawn* N = GLevel->GetLevelInfo()->PawnList; N; N = N->nextPawn )
+		{
+			APlayerPawn* P = Cast<APlayerPawn>(N);
+			if( P )
+			{
+				NetAimPawns.AddItem(P);
+				NetAimSaved.AddItem(P->MyAutoAim);
+				P->MyAutoAim = 1.0f;
+			}
+		}
+	}
 	if( GLevel )
 		GLevel->Tick( LEVELTICK_All, DeltaSeconds );
 	if( Client && Client->Viewports.Num() && Client->Viewports(0)->Actor->XLevel!=GLevel )
 		Client->Viewports(0)->Actor->XLevel->Tick( LEVELTICK_All, DeltaSeconds );
+	for( INT i=0; i<NetAimPawns.Num(); i++ )
+		if( NetAimPawns(i) && NetAimPawns(i)->IsValid() )
+			NetAimPawns(i)->MyAutoAim = NetAimSaved(i);
 	uunclock(GameCycles);
 	unguard;
 

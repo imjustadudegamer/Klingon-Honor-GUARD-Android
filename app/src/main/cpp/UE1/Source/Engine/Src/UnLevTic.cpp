@@ -98,6 +98,10 @@ static void KHGApplyAimAssist( APlayerPawn* P, FLOAT DeltaSeconds )
 	// Active whenever the menu AUTO AIM switch is on, in normal play. By default it assists all the time (while
 	// just walking around too, not only while firing); set [KHG.AimAssist] RequireFiring=1 to gate on firing.
 	if( !GKHGAim.Enabled || DeltaSeconds <= 0.f )   return;
+	// Auto Aim is a single-player option. Never apply the port's custom
+	// magnetism in any networked game, even if the single-player setting is on.
+	if( P->GetLevel() && P->GetLevel()->GetLevelInfo()
+	&&  P->GetLevel()->GetLevelInfo()->NetMode != NM_Standalone ) return;
 	if( P->MyAutoAim >= 1.f )                        return; // menu "AUTO AIM" = off
 	if( GKHGAim.RequireFiring && !P->bFire && !P->bAltFire ) return; // (opt-in) only while firing/attacking
 	if( P->bShowMenu || P->Health <= 0 )             return;

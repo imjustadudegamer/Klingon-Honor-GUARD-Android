@@ -125,8 +125,8 @@ coop starts, or save/hub assumptions.
 
 ## HUD visual check (needs a screenshot)
 
-`HudMode` is per HUD class again (`Klingons.KlingonHUD=1`, intro/null `5`,
-`DMHudMode=5`), only `Crosshair` is shared, and the touch action pills were
+`HudMode` is per HUD class again (`Klingons.KlingonHUD=2`, intro/null `5`,
+`DMHudMode=2`), only `Crosshair` is shared, and the touch action pills were
 moved off the bottom weapon/ammo/armour strip.  If the HUD still looks wrong on
 a device, the remaining likely variable is the global `UIScale` (currently
 `2.0` in `[Unreal.UnrealOptionsMenu]`): KHG's HUD was authored for a 4:3
@@ -143,6 +143,9 @@ the HUD-scale/menu-scale split needs a screenshot to tune correctly.
   experimental and needs a foreground service for reliable background hosting.
 - Deathmatch first. Team modes and cooperative campaign play are not yet
   validated for multiplayer.
+- **Auto Aim is single-player only.** In any networked game the effective
+  setting is forced off, even if the saved single-player preference is on; the
+  preference itself is restored/left untouched for single-player.
 - No voice chat; use the in-game text chat.
 
 ---
