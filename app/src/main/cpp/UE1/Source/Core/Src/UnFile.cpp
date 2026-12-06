@@ -636,12 +636,8 @@ CORE_API void* operator new( size_t Size )
 
 CORE_API void operator delete( void* Ptr ) noexcept
 {
-	guard( "operator delete" );
 	if( Ptr )
-	{
 		appFree( Ptr );
-	}
-	unguard;
 }
 CORE_API void* appRealloc( void* Ptr, INT NewSize, const char* Tag )
 {
@@ -857,6 +853,22 @@ CORE_API TArray<FString> appFindFiles( const char* Spec )
 	if (appStrlen( Path ) == 0)
 		appSprintf( Path, "./" );
 
+#if KHG_TARGET_LINUX
+	// Map/package enumeration must use the retail data root, not the writable
+	// user System CWD. Resolve the directory case-insensitively (Maps vs maps)
+	// while leaving the wildcard filename untouched.
+	{
+		char DirSpec[1024];
+		char Resolved[4096];
+		snprintf( DirSpec, sizeof(DirSpec), "%s.", Path );
+		if( appResolvePathCI( DirSpec, Resolved, sizeof(Resolved) ) )
+		{
+			appStrncpy( Path, Resolved, sizeof(Path) - 1 );
+			Path[sizeof(Path) - 1] = 0;
+		}
+	}
+#endif
+
 	// Open directory, get first entry.
 	Dirp = opendir( Path );
 	if (Dirp == NULL)
@@ -988,10 +1000,21 @@ CORE_API UBOOL appResolvePathCI( const char* In, char* Out, INT OutSize )
 			else
 			{
 				char Cand[4096];
+				const size_t Cl = strlen( Cur );
+				const size_t Pl = strlen( P );
+				if( ( strcmp( Cur, "/" ) == 0 ? Pl + 2 : Cl + Pl + 2 ) > sizeof(Cand) )
+					return 0;
 				if( strcmp( Cur, "/" ) == 0 )
-					snprintf( Cand, sizeof(Cand), "/%s", P );
+				{
+					Cand[0] = '/';
+					memcpy( Cand + 1, P, Pl + 1 );
+				}
 				else
-					snprintf( Cand, sizeof(Cand), "%s/%s", Cur, P );
+				{
+					memcpy( Cand, Cur, Cl );
+					Cand[Cl] = '/';
+					memcpy( Cand + Cl + 1, P, Pl + 1 );
+				}
 
 				struct stat St;
 				if( stat( Cand, &St ) != 0 )
@@ -1005,10 +1028,20 @@ CORE_API UBOOL appResolvePathCI( const char* In, char* Out, INT OutSize )
 					{
 						if( appStricmp( E->d_name, P ) == 0 )
 						{
+							const size_t Nl = strlen( E->d_name );
+							if( ( strcmp( Cur, "/" ) == 0 ? Nl + 2 : Cl + Nl + 2 ) > sizeof(Cand) )
+								return 0;
 							if( strcmp( Cur, "/" ) == 0 )
-								snprintf( Cand, sizeof(Cand), "/%s", E->d_name );
+							{
+								Cand[0] = '/';
+								memcpy( Cand + 1, E->d_name, Nl + 1 );
+							}
 							else
-								snprintf( Cand, sizeof(Cand), "%s/%s", Cur, E->d_name );
+							{
+								memcpy( Cand, Cur, Cl );
+								Cand[Cl] = '/';
+								memcpy( Cand + Cl + 1, E->d_name, Nl + 1 );
+							}
 							Found = 1;
 							break;
 						}
@@ -1052,7 +1085,7 @@ CORE_API FILE* appFopen( const char* Path, const char* Mode )
 	if( !F && Mode && Mode[0] == 'r' )
 	{
 		// Case-insensitive search for Linux/Android package files.
-		char DirNameBuf[1024], TmpName[1024];
+		char DirNameBuf[1024], TmpName[2048];
 		appStrncpy( DirNameBuf, Path, sizeof(DirNameBuf) - 1 );
 
 		const char* DirName = NULL;
