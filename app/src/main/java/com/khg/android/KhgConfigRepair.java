@@ -97,7 +97,7 @@ final class KhgConfigRepair {
     private static String ensureServerActors(String text, String[] desired) {
         List<String> values = new ArrayList<>();
         for (int i = 0; i < 16; i++)
-            values.add(trim(getValue(text, "Engine.Engine", "ServerActors[" + i + "]")));
+            values.add(trim(getValue(text, "Engine.GameEngine", "ServerActors[" + i + "]")));
         List<Integer> free = new ArrayList<>();
         for (int i = 0; i < 16; i++) if (values.get(i).isEmpty()) free.add(i);
         String out = text;
@@ -107,7 +107,7 @@ final class KhgConfigRepair {
             if (present || free.isEmpty()) continue;
             int slot = free.remove(0);
             values.set(slot, want);
-            out = setValue(out, "Engine.Engine", "ServerActors[" + slot + "]", want);
+            out = setValue(out, "Engine.GameEngine", "ServerActors[" + slot + "]", want);
         }
         return out;
     }

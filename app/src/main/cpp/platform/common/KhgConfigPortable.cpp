@@ -137,7 +137,7 @@ static bool KhgEnsureServerActor(std::string& Text, const char* Actor)
 		char Key[32];
 		snprintf(Key, sizeof(Key), "ServerActors[%d]", i);
 		std::string V;
-		if (KhgGet(Text, "Engine.Engine", Key, &V) && strcasecmp(V.c_str(), Actor) == 0)
+		if (KhgGet(Text, "Engine.GameEngine", Key, &V) && strcasecmp(V.c_str(), Actor) == 0)
 			return true;
 	}
 	for (int i = 0; i < 16; ++i)
@@ -145,9 +145,9 @@ static bool KhgEnsureServerActor(std::string& Text, const char* Actor)
 		char Key[32];
 		snprintf(Key, sizeof(Key), "ServerActors[%d]", i);
 		std::string V;
-		if (!KhgGet(Text, "Engine.Engine", Key, &V) || V.empty())
+		if (!KhgGet(Text, "Engine.GameEngine", Key, &V) || V.empty())
 		{
-			KhgSet(Text, "Engine.Engine", Key, Actor);
+			KhgSet(Text, "Engine.GameEngine", Key, Actor);
 			return true;
 		}
 	}
