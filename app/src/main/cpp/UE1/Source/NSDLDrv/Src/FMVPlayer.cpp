@@ -21,6 +21,7 @@
 #endif
 #include <string.h>
 #include <stdlib.h>
+#include "Core.h"
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -297,10 +298,14 @@ extern "C" int UE1FMVOpen( const char* FullPath, SDL_Window* Window )
 {
 	if( G.active ) UE1FMVClose();
 	if( !FullPath || !Window ) return 0;
+	char Resolved[4096];
+	const char* OpenPath = FullPath;
+	if( appResolvePathCI( FullPath, Resolved, sizeof(Resolved) ) )
+		OpenPath = Resolved;
 	G = FMVState();
 	G.window = Window;
 
-	if( avformat_open_input( &G.fmt, FullPath, NULL, NULL ) != 0 ) { FMV_ERR("open_input failed: %s", FullPath); UE1FMVClose(); return 0; }
+	if( avformat_open_input( &G.fmt, OpenPath, NULL, NULL ) != 0 ) { FMV_ERR("open_input failed: %s", OpenPath); UE1FMVClose(); return 0; }
 	if( avformat_find_stream_info( G.fmt, NULL ) < 0 )             { FMV_ERR("find_stream_info failed");        UE1FMVClose(); return 0; }
 
 	for( unsigned i=0; i<G.fmt->nb_streams; ++i )

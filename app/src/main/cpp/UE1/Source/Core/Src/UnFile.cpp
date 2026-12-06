@@ -938,6 +938,107 @@ CORE_API TArray<FString> appFindFiles( const char* Spec )
 //
 // Standard file functions.
 //
+#if KHG_TARGET_LINUX
+// Resolve a game-data path against the data root and match components
+// case-insensitively. KHG stores paths as Windows strings (..\maps\M02.unr),
+// while Linux is case-sensitive and uses '/', so the package/FMV loaders must
+// normalize before touching the filesystem.
+CORE_API UBOOL appResolvePathCI( const char* In, char* Out, INT OutSize )
+{
+	if( !In || !In[0] || !Out || OutSize <= 0 )
+		return 0;
+
+	char Norm[4096];
+	INT N = 0;
+	for( const char* P = In; *P && N < (INT)sizeof(Norm)-1; ++P )
+		Norm[N++] = ( *P == '\\' ) ? '/' : *P;
+	Norm[N] = 0;
+
+	char Full[4096];
+	if( Norm[0] == '/' )
+		appStrncpy( Full, Norm, sizeof(Full)-1 );
+	else
+	{
+		const char* Base = appBaseDir();
+		if( !Base || !Base[0] )
+			return 0;
+		snprintf( Full, sizeof(Full), "%s%s", Base, Norm );
+	}
+
+	char Cur[4096];
+	appStrncpy( Cur, "/", sizeof(Cur)-1 );
+	char Work[4096];
+	appStrncpy( Work, Full, sizeof(Work)-1 );
+	char* P = Work;
+	while( *P == '/' ) ++P;
+	while( *P )
+	{
+		char* Q = strchr( P, '/' );
+		if( Q ) *Q = 0;
+		if( P[0] && strcmp( P, "." ) != 0 )
+		{
+			if( strcmp( P, ".." ) == 0 )
+			{
+				char* Slash = strrchr( Cur, '/' );
+				if( Slash && Slash != Cur )
+					*Slash = 0;
+				else if( Slash == Cur )
+					Cur[1] = 0;
+			}
+			else
+			{
+				char Cand[4096];
+				if( strcmp( Cur, "/" ) == 0 )
+					snprintf( Cand, sizeof(Cand), "/%s", P );
+				else
+					snprintf( Cand, sizeof(Cand), "%s/%s", Cur, P );
+
+				struct stat St;
+				if( stat( Cand, &St ) != 0 )
+				{
+					DIR* D = opendir( Cur );
+					if( !D )
+						return 0;
+					UBOOL Found = 0;
+					struct dirent* E;
+					while( ( E = readdir( D ) ) != NULL )
+					{
+						if( appStricmp( E->d_name, P ) == 0 )
+						{
+							if( strcmp( Cur, "/" ) == 0 )
+								snprintf( Cand, sizeof(Cand), "/%s", E->d_name );
+							else
+								snprintf( Cand, sizeof(Cand), "%s/%s", Cur, E->d_name );
+							Found = 1;
+							break;
+						}
+					}
+					closedir( D );
+					if( !Found )
+						return 0;
+				}
+				appStrncpy( Cur, Cand, sizeof(Cur)-1 );
+			}
+		}
+		if( !Q )
+			break;
+		P = Q + 1;
+	}
+
+	if( strlen( Cur ) >= (size_t)OutSize )
+		return 0;
+	appStrncpy( Out, Cur, OutSize-1 );
+	struct stat St;
+	return stat( Out, &St ) == 0;
+}
+#else
+CORE_API UBOOL appResolvePathCI( const char* In, char* Out, INT OutSize )
+{
+	(void)In; (void)Out; (void)OutSize;
+	return 0;
+}
+#endif
+
 CORE_API FILE* appFopen( const char* Path, const char* Mode )
 {
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)

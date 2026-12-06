@@ -929,8 +929,20 @@ UBOOL appFindPackageFile( const char* In, const FGuid* Guid, char* Out )
 	if( strlen(In)>4 && stricmp( In + strlen(In) - (sizeof(DLLEXT)-1), DLLEXT )==0 )
 		return 0;
 
-	// Try file as specified.
+	// Try file as specified. On Linux, this is relative to the data root, not
+	// the writable CWD (which is <user-root>/System).
 	strcpy( Out, In );
+#if KHG_TARGET_LINUX
+	{
+		char Resolved[4096];
+		if( appResolvePathCI( In, Resolved, sizeof(Resolved) ) )
+		{
+			appStrncpy( Out, Resolved, 255 );
+			Out[255] = 0;
+			return 1;
+		}
+	}
+#endif
 	if( appFSize( Out ) >= 0 )
 		return 1;
 
@@ -984,10 +996,34 @@ UBOOL appFindPackageFile( const char* In, const FGuid* Guid, char* Out )
 
 		// Check for file.
 		UBOOL Found = 0;
+#if KHG_TARGET_LINUX
+		{
+			char Resolved[4096];
+			if( appResolvePathCI( Out, Resolved, sizeof(Resolved) ) )
+			{
+				appStrncpy( Out, Resolved, 255 );
+				Out[255] = 0;
+				Found = 1;
+			}
+		}
+		if( !Found )
+#endif
 		Found = (appFSize(Out)>=0);
 		if( !Found && Ext )
 		{
 			strcat( Out, Ext );
+#if KHG_TARGET_LINUX
+			{
+				char Resolved[4096];
+				if( appResolvePathCI( Out, Resolved, sizeof(Resolved) ) )
+				{
+					appStrncpy( Out, Resolved, 255 );
+					Out[255] = 0;
+					Found = 1;
+				}
+			}
+			if( !Found )
+#endif
 			Found = (appFSize( Out )>=0);
 		}
 		if( Found )

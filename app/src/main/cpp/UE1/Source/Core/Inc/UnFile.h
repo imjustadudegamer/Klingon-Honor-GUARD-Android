@@ -65,6 +65,9 @@ CORE_API UBOOL appMoveFile( const char* Src, const char* Dest );
 CORE_API UBOOL appCopyFile( const char* Src, const char* Dest );
 CORE_API void appCleanFileCache();
 CORE_API UBOOL appFindPackageFile( const char* In, const FGuid* Guid, char* Out );
+/* Linux: resolve a game-data path relative to the data root, normalize '\' to '/',
+   collapse . / .., and match each component case-insensitively. */
+CORE_API UBOOL appResolvePathCI( const char* In, char* Out, INT OutSize );
 CORE_API void appHandleSuspendResume( UBOOL bIsSuspending );
 
 /*-----------------------------------------------------------------------------
