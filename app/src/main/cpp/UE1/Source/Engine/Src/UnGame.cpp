@@ -965,6 +965,27 @@ static void UE1FMVPresentFrame( UViewport* Viewport, FSceneNode* Frame, UBOOL bB
 }
 #endif
 
+#if defined(PLATFORM_ANDROID)
+// The KHG player setup menu (and its mesh-selection subclass) is authored for
+// 640x480: the 2D MenuBck2 frame and the 3D preview are both composed for 4:3.
+// Other KHG menus keep native 16:9. For this one menu, keep the full 16:9
+// viewport but render the 3D preview with a 4:3 vertical FOV so it stretches
+// across the same width as the 4:3-authored frame. This matches the working
+// 4:3 composition without pillarboxing or touching shipped game data.
+static UBOOL UE1AndroidIsPlayerSetupMenu( UViewport* Viewport )
+{
+	if( !Viewport || !Viewport->Actor || !Viewport->Actor->myHUD )
+		return 0;
+	AMenu* Menu = Viewport->Actor->myHUD->MainMenu;
+	if( !Menu )
+		return 0;
+	for( UClass* C = Menu->GetClass(); C; C = C->GetSuperClass() )
+		if( !appStricmp( C->GetName(), "KlingonMenuPlayer" ) )
+			return 1;
+	return 0;
+}
+#endif
+
 void UGameEngine::Draw( UViewport* Viewport, BYTE* HitData, INT* HitSize )
 {
 	guard(UGameEngine::Draw);
@@ -1001,6 +1022,9 @@ void UGameEngine::Draw( UViewport* Viewport, BYTE* HitData, INT* HitSize )
 	// Setup rendering coords.
 	FMemMark SceneMark(GSceneMem);
 	FSceneNode* Frame = Render->CreateMasterFrame( Viewport, ViewLocation, ViewRotation, NULL );
+#if defined(PLATFORM_ANDROID)
+	Frame->bAndroidSetupMenu = UE1AndroidIsPlayerSetupMenu( Viewport );
+#endif
 
 	// Update level audio.
 	if( Audio )

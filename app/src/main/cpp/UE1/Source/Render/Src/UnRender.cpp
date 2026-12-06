@@ -641,6 +641,7 @@ FSceneNode* URender::CreateMasterFrame( UViewport* Viewport, FVector Location, F
 	Frame->Y			= Viewport->SizeY;
 	Frame->XB			= 0;
 	Frame->YB			= 0;
+	Frame->bAndroidSetupMenu = 0;
 	Frame->Level		= Viewport->Actor->XLevel;
 	Frame->Parent		= NULL;
 	Frame->Sibling		= NULL;

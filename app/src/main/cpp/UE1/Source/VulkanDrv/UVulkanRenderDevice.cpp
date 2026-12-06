@@ -808,6 +808,10 @@ void UVulkanRenderDevice::UpdateSceneNode( FSceneNode* Frame )
 
 	CurrentFrame = Frame;
 	Aspect = Frame->FY / Frame->FX;
+	// KHG player setup is 4:3-authored; stretch that framing across the full
+	// 16:9 viewport (same as the 2D frame art) instead of pillarboxing.
+	if( Frame->bAndroidSetupMenu )
+		Aspect = 0.75f;
 
 	float fov = ( Viewport && Viewport->Actor ) ? Viewport->Actor->FovAngle : 90.0f;
 	if( fov < 1.0f || fov > 170.0f )

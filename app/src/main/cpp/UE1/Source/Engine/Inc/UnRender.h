@@ -72,6 +72,7 @@ struct ENGINE_API FSceneNode
 	// Precomputes.
 	INT			X, Y;			// Frame size.
 	INT         XB, YB;         // Offset of top left active viewport.
+	UBOOL       bAndroidSetupMenu; // KHG player setup: use 4:3 vertical FOV, stretched to the device width.
 	FLOAT		FX, FY;			// Floating point X,Y.
 	FLOAT		FX15, FY15;		// (Floating point SXR + 1.0001)/2.0.
 	FLOAT		FX1, FY1;		// Floating point SXR-1.
