@@ -179,16 +179,69 @@ static INT KhgSendBroadcast( INT Socket, INT Port, const char* Data, INT Len )
 	Script events.
 -----------------------------------------------------------------------------*/
 
+// ClientBeaconReceiver (shipped in IpDrv.u) expects "<product> <port> <text>".
+// Retail ServerBeacon sends "<product> <ip:port> <text>", which the script
+// parses as port 192 (the first IP octet). Normalize either format before the
+// script event so old/retail servers and the port-only UdpBeacon both work.
+static void KhgNormalizeClientBeaconText( CHAR* Text, INT Size )
+{
+	if( !Text || Size <= 1 )
+		return;
+	CHAR Work[240];
+	appStrncpy( Work, Text, ARRAY_COUNT(Work) - 1 );
+	char* FirstSpace = appStrchr( Work, ' ' );
+	if( !FirstSpace )
+		return;
+	char* Token = FirstSpace + 1;
+	char* TokenEnd = appStrchr( Token, ' ' );
+	char Saved = 0;
+	if( TokenEnd )
+	{
+		Saved = *TokenEnd;
+		*TokenEnd = 0;
+	}
+	char* Colon = strrchr( Token, ':' );
+	if( !Colon || !Colon[1] )
+	{
+		if( TokenEnd ) *TokenEnd = Saved;
+		return;
+	}
+	const char* Port = Colon + 1;
+	for( const char* P = Port; *P; ++P )
+	{
+		if( *P < '0' || *P > '9' )
+		{
+			if( TokenEnd ) *TokenEnd = Saved;
+			return;
+		}
+	}
+	if( TokenEnd ) *TokenEnd = Saved;
+	CHAR Out[240];
+	snprintf( Out, sizeof(Out), "%.*s%s%s",
+		(INT)( Token - Work ), Work, Port, TokenEnd ? TokenEnd : "" );
+	appStrncpy( Text, Out, Size - 1 );
+	Text[Size - 1] = 0;
+}
+
 static void KhgFireReceivedText( UObject* Link, const FIpAddr& Addr, const char* Text )
 {
 	if( !Link )
 		return;
-	if( appStrstr( Link->GetClass()->GetName(), "Beacon" ) || appStrstr( Link->GetClass()->GetName(), "ClientBeacon" ) )
+	const UBOOL bClientBeacon = appStrstr( Link->GetClass()->GetName(), "ClientBeaconReceiver" ) != NULL;
+	if( appStrstr( Link->GetClass()->GetName(), "Beacon" ) || bClientBeacon )
 		debugf( NAME_Log, "[KHGNet] RecvText class=%s from=%u:%i payload='%s'",
 			Link->GetClass()->GetName(), (DWORD)Addr.Addr, (INT)Addr.Port, Text ? Text : "" );
 	struct { FIpAddr Addr; CHAR Text[240]; } Parms;
 	Parms.Addr = Addr;
 	appStrncpy( Parms.Text, Text ? Text : "", ARRAY_COUNT(Parms.Text) );
+	if( bClientBeacon )
+	{
+		CHAR Before[240];
+		appStrncpy( Before, Parms.Text, ARRAY_COUNT(Before) - 1 );
+		KhgNormalizeClientBeaconText( Parms.Text, ARRAY_COUNT(Parms.Text) );
+		if( appStrcmp( Before, Parms.Text ) != 0 )
+			debugf( NAME_Log, "[KHGNet] normalized client beacon payload='%s'", Parms.Text );
+	}
 	UFunction* Fn = Link->FindFunction( IPDRV_ReceivedText );
 	if( Fn )
 		Link->ProcessEvent( Fn, &Parms );
