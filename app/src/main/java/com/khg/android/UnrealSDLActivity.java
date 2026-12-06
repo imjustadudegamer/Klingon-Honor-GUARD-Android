@@ -25,6 +25,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
     private File selectedRoot;
     private InputManager inputManager;
     private UnrealTouchOverlayViewV124 touchOverlayViewV124; // UNREAL_ANDROID_TOUCH_OVERLAY_V125
+    private KhgNetworkMonitor networkMonitor;
 
     // ANDROID_NATIVE_CONTROLLER_BACKEND_V88
     private static native boolean nativeAndroidControllerIsEnabled();
@@ -71,6 +72,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
     private static native void nativeAndroidTouchLookV131(float x, float y); // UNREAL_ANDROID_TOUCH_RIGHT_LOOK_UT99_V131 explicit native path
     private static native void nativeAndroidTouchLookV101(float x, float y); // UNREAL_ANDROID_TOUCH_RIGHT_LOOK_UT99_V129 fallback
     private static native void nativeAndroidTouchLookV124(float x, float y); // UNREAL_ANDROID_TOUCH_OVERLAY_V125 fallback
+    public static native void nativeAndroidNetworkChanged(int state); // multiplayer LAN lifecycle
 
     private void resetAndroidNativeControllerState() {
         try {
@@ -158,6 +160,10 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
             inputManager.unregisterInputDeviceListener(this);
             inputManager = null;
         }
+        if (networkMonitor != null) {
+            networkMonitor.stop();
+            networkMonitor = null;
+        }
         super.onDestroy();
     }
 
@@ -166,6 +172,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
     // background/foreground transition and surface teardown/recreation) always runs.
     @Override
     protected void onPause() {
+        if (networkMonitor != null) networkMonitor.stop();
         safe(this::resetAndroidNativeControllerState); // ANDROID_CONTROLLER_NATIVE_RESET_V88
         super.onPause();
     }
@@ -173,6 +180,8 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
     @Override
     protected void onResume() {
         super.onResume();
+        if (networkMonitor == null) networkMonitor = new KhgNetworkMonitor(this);
+        networkMonitor.start();
         forceLandscapeV149(); // re-lock: SDL video init may have changed the requested orientation
         safe(this::resetAndroidNativeControllerState); // ANDROID_CONTROLLER_NATIVE_RESET_V88
         safe(this::hideSystemUi);

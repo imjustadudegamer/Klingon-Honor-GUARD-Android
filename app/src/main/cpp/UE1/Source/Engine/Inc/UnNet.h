@@ -31,6 +31,17 @@ enum {NET_REVISION=1};
 #include "UnBunch.h"    // Bunch class.
 
 /*-----------------------------------------------------------------------------
+	Native network pump hooks.
+
+	IpDrv is a script-backed native package in this port.  The engine calls
+	these once per game tick / actor destruction so the IpDrv socket pump can
+	service UdpLink/TcpLink script actors without replacing the script classes
+	(and their compiled property layout).
+-----------------------------------------------------------------------------*/
+extern ENGINE_API void (*GNetTickHook)();
+extern ENGINE_API void (*GNetActorDestroyedHook)( class AActor* Actor );
+
+/*-----------------------------------------------------------------------------
 	UPendingLevel.
 -----------------------------------------------------------------------------*/
 

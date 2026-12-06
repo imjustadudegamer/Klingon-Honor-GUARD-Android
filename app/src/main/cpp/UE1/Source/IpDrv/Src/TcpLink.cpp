@@ -1,619 +1,311 @@
 /*=============================================================================
-	IpDrv.cpp: Unreal TCP/IP driver.
-	Copyright 1997 Epic MegaGames, Inc. This software is a trade secret.
+	TcpLink.cpp: Script-compatible TCP functions for KHG IpDrv.u.
 
-Revision history:
-	* Implemented by M.Michon
-	* Created by Tim Sweeney.
+	Used by optional master/HTTP paths.  The class is not replaced; all state
+	lives in the script properties (Socket, Port, RemoteSocket, LinkState,
+	RemoteAddr, DataPending) so the compiled UdpLink/InternetLink layout is
+	never disturbed.
 =============================================================================*/
 
 #include "IpDrvPrivate.h"
 
-/*-----------------------------------------------------------------------------
-	ATcpLink class implementation.
------------------------------------------------------------------------------*/
-
-IMPLEMENT_CLASS(ATcpLink);
-
-//
-// Initializes winsock and the main socket
-//
-int InitWSAMain( ATcpLink *ATInst ) 
+static UBOOL KhgTcpValid( INT Fd )
 {
-	// Attempts to initialize winsock and the main socket, returns 0 on success.
-	LINGER ling;
-	u_long ulCmdArg=1;
-
-#ifdef PLATFORM_WIN32
-	// Initialize Winsock
-	WSADATA wsaData;
-	WORD wVersionRequested = MAKEWORD(1,1);
-	if( ATInst->bWSAInitialized == 0 )
-	{
-		if( WSAStartup( wVersionRequested, &wsaData ) != 0 )
-		{
-			// Error, WSA will not initialize, cannot do anything.  Failed.
-			return 1;
-		}
-		else
-		{
-			ATInst->bWSAInitialized = 1;
-		}
-	}
-#else
-	ATInst->bWSAInitialized = 1;
-#endif
-	
-	// Initialize Main Socket
-	// Use stream sockets, TCP/IP
-	if( ATInst->bSocketInitialized != 1 )
-	{
-		ATInst->MainSocket = socket( AF_INET, SOCK_STREAM, 0 );
-
-		if( ATInst->MainSocket == INVALID_SOCKET ) 
-		{
-			// Error is WSAGetLastError().  Failed.
-			return 1;
-		}
-		else
-		{
-			// Set to non-blocking Berkley mode.
-			ioctlsocket( ATInst->MainSocket, FIONBIO, &ulCmdArg );	// 1 for non-blocking
-			// Set lingering options for a Hard close
-			ling.l_onoff  = 1;	// linger on
-			ling.l_linger = 0;	// timeout in seconds
-			setsockopt( ATInst->MainSocket, SOL_SOCKET, SO_LINGER, (LPSTR)&ling, sizeof(ling) );
-			ATInst->bSocketInitialized = 1;
-		}
-	}
-
-	return 0;
+	return Fd > 0;
 }
 
-/*-----------------------------------------------------------------------------
-	ATcpLink functions.
------------------------------------------------------------------------------*/
-
-//
-// Constructor.
-//
-ATcpLink::ATcpLink()
+static void KhgTcpFire( UObject* Link, FName EventName )
 {
-	guard(ATcpLink::ATcpLink);
-	bSocketInitialized = bSocketBound = bWSAInitialized = 0;
+	if( !Link )
+		return;
+	UFunction* Fn = Link->FindFunction( EventName );
+	if( Fn )
+		Link->ProcessEvent( Fn, NULL );
+}
 
-	MainSocket = ConnectSocket = INVALID_SOCKET;
-	
-	LinkState = TCP_Closed;
-	LinkMode  = TMOD_Binary;
-	
-	if( InitWSAMain( this ) != 0 )
-	{
-		debugf( NAME_Log, "TcpLink: WSAInitialize failed (%i)", WSAGetLastError() );
-	}
-	else
-	{
-		debugf( NAME_Log, "TcpLink: WSAInitialize successful", WSAGetLastError() );
-	}
-
-	unguard;
+static void KhgTcpSetState( UObject* Link, BYTE State )
+{
+	KhgSetByteProp( Link, "LinkState", State );
 }
 
 //
-// Destroy function called by the core.
+// BindPort(optional int Port, optional bool bUseNextAvailable) -> bool
 //
-void ATcpLink::Destroy()
+void ATcpLink::execBindPort( FFrame& Stack, BYTE*& Result )
 {
-	guard(ATcpLink::Destroy);
-	AInfo::Destroy();
-
-	if( ConnectSocket != INVALID_SOCKET )
-		closesocket( (SOCKET)ConnectSocket );
-	if( MainSocket != INVALID_SOCKET )
-		closesocket( (SOCKET)MainSocket );
-
-	unguard;
-}
-
-/*-----------------------------------------------------------------------------
-	ATcpLink intrinsics.
------------------------------------------------------------------------------*/
-
-//
-// Given a string containing an IP address or Domain name, returns 
-// the corresponding IP address (if successful)
-//
-void ATcpLink::execGetIPByName( FFrame& Stack, BYTE*& Result )
-{
-	guard(ATcpLink::execGetIPByName);
-	P_GET_STRING( Domain );
-	P_GET_STRING( IpAddr );
+	guard(ATcpLink::execBindPort);
+	P_GET_INT_OPT(InPort,0);
+	P_GET_UBOOL_OPT(bUseNextAvailable,0);
 	P_FINISH;
 
-	LPHOSTENT lpstHost;
-	in_addr   inAddrStr;
-	u_long lAddr = INADDR_ANY;
-
-	// In the event the domain is already an ip address
-	appSprintf( IpAddr, "%s", Domain );
-	*(DWORD*)Result = 0;
-
-	if( Domain != NULL )
+	INT Existing = KhgGetIntProp( this, "Socket", 0 );
+	if( Existing > 0 )
 	{
-		// Check for dotted IP address string
-		lAddr = inet_addr( Domain );
-
-		// If not an address, then try to resolve it as a hostname
-		if( (lAddr == INADDR_NONE) &&
-			(strcmp( Domain, "255.255.255.255" ) != 0) )
-		{
-			lpstHost = gethostbyname( Domain );
-			if( lpstHost )
-			{
-				// success
-				IpSetInt( inAddrStr, *((u_long *)lpstHost->h_addr) );
-				appSprintf( IpAddr, "%u.%u.%u.%u",
-					IPBYTE(inAddrStr, 1), IPBYTE(inAddrStr, 2), IPBYTE(inAddrStr, 3), IPBYTE(inAddrStr, 4));
-				//IpAddr = inet_ntoa( inAddrStr );
-				*(DWORD*)Result = 1;
-			}
-			else
-			{
-				*(DWORD*)Result = 0;
-			}
-		}
-
+		*(DWORD*)Result = 1;
+		return;
 	}
 
-	unguardexec;
+	INT Fd = (INT)socket( AF_INET, SOCK_STREAM, IPPROTO_TCP );
+	if( Fd < 0 )
+	{
+		*(DWORD*)Result = 0;
+		return;
+	}
+	INT One = 1;
+	setsockopt( Fd, SOL_SOCKET, SO_REUSEADDR, (char*)&One, sizeof(One) );
+
+	INT BoundPort = 0;
+	INT Tries = bUseNextAvailable ? 20 : 1;
+	for( INT t=0; t<Tries; t++ )
+	{
+		sockaddr_in Addr;
+		appMemset( &Addr, 0, sizeof(Addr) );
+		Addr.sin_family      = AF_INET;
+		Addr.sin_addr.s_addr = INADDR_ANY;
+		Addr.sin_port        = htons( (_WORD)(InPort ? InPort+t : 0) );
+		if( bind( Fd, (sockaddr*)&Addr, sizeof(Addr) ) == 0 )
+		{
+			socklen_t Len = sizeof(Addr);
+			getsockname( Fd, (sockaddr*)&Addr, &Len );
+			BoundPort = ntohs( Addr.sin_port );
+			break;
+		}
+	}
+	if( !BoundPort )
+	{
+		closesocket( Fd );
+		*(DWORD*)Result = 0;
+		return;
+	}
+
+	INT Flags = fcntl( Fd, F_GETFL, 0 );
+	if( Flags >= 0 )
+		fcntl( Fd, F_SETFL, Flags | O_NONBLOCK );
+
+	KhgSetIntProp( this, "Socket", Fd );
+	KhgSetIntProp( this, "Port", BoundPort );
+	KhgTcpSetState( this, 1 ); // STATE_Ready
+	*(DWORD*)Result = 1;
+	unguard;
 }
-AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execGetIPByName );
+AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execBindPort );
 
 //
-// Mangles the given integer by a function, for handshaking purposes
-//
-void ATcpLink::execEncrypt( FFrame& Stack, BYTE*& Result )
-{
-	guard(ATcpLink::execEncrypt);
-	P_GET_INT( Key );
-	P_FINISH;
-
-	*(DWORD*)Result = ((Key % (Key*3/4))^2) % (Key/2);
-	unguardexec;
-}
-AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execEncrypt );
-
-//
-// Listen for an incoming connection.
+// Listen() -> bool
 //
 void ATcpLink::execListen( FFrame& Stack, BYTE*& Result )
 {
 	guard(ATcpLink::execListen);
-	P_GET_INT( OpenPort );
 	P_FINISH;
-
-	SOCKADDR_IN addr;
-	fd_set		readFDS, exceptFDS;
-	timeval		waitTime={0,0};
-	int         numSockets, i;
-
-	// Check that Winsock and the Main socket are initialized
-
-	// A socket must exist, or be created.
-	// Call winsock listen() function in non-blocking mode
-
-	if( bWSAInitialized && bSocketInitialized )
+	INT Fd = KhgGetIntProp( this, "Socket", 0 );
+	if( !KhgTcpValid(Fd) || listen( Fd, 5 ) != 0 )
 	{
-		if( ConnectSocket == INVALID_SOCKET )
-		{
-			if( bSocketBound == 0 )
-			{
-				// Bind the main socket to a port
-				addr.sin_family	= AF_INET;
-				addr.sin_port	= htons( OpenPort );
-				addr.sin_addr.s_addr = htonl(INADDR_ANY);
-
-				if( bind( (SOCKET)MainSocket, (LPSOCKADDR)&addr, sizeof(addr) ) == SOCKET_ERROR ) 
-				{ 
-					debugf( NAME_Log, "TcpLink: Cannot bind socket to port (%i)", WSAGetLastError() );
-					*(DWORD*)Result = 0;
-					return; 
-				}
-
-				// Up to 5 connections may be queued up before
-				// the server application processes them.
-				if( listen( (SOCKET)MainSocket, 5 ) == SOCKET_ERROR ) 
-				{ 
-					debugf( NAME_Log, "TcpLink: Cannot set up listen parameters (%i)", WSAGetLastError() );
-					*(DWORD*)Result = 0;
-					return;
-				}
-				bSocketBound = 1;
-			}
-			
-			for(i=0; i<200; i++)
-			{
-				// Check for readability using select()
-				FD_ZERO( &readFDS );
-				FD_SET( (SOCKET)MainSocket, &readFDS );
-				FD_ZERO( &exceptFDS );
-				FD_SET( (SOCKET)MainSocket, &exceptFDS );
-	
-				numSockets = select( 0, &readFDS, NULL, &exceptFDS, &waitTime );
-	
-				if( numSockets == SOCKET_ERROR )
-				{
-					// BAD Exception occured.
-					*(DWORD*)Result = 0;
-					return;
-				}
-				else if( FD_ISSET( (SOCKET)MainSocket, &readFDS ) != 0 )
-				{
-					// The socket is readable, meaning that an accept
-					// will be successful in this state.
-	
-					// Try Accepting a connection
-					ConnectSocket = accept( (SOCKET)MainSocket, NULL, NULL );
-	
-					if( ConnectSocket == INVALID_SOCKET )
-					{
-		 				// What the hell???
-						// No response.
-						// error should be WSAEWOULDBLOCK if nothing is trying to reach this
-						if( WSAGetLastError() == WSAEWOULDBLOCK )
-						{
-							//debugf( NAME_Log, "TcpLink: Error, no response");
-							*(DWORD*)Result = 1;
-							return;
-						}
-						else
-						{
-							// Something bad happened.  Perhaps the network subsystem is down.
-							//debugf( NAME_Log, "TcpLink: Error attempting connect (%i)", WSAGetLastError() );
-							*(DWORD*)Result = 0;
-							return;
-						}
-					}
-					else
-					{
-						// Connection established.
-						//debugf( NAME_Log, "TcpLink: Connection established, socket=%i", ConnectSocket);
-						LinkState = TCP_Open;
-						Port = OpenPort;
-						eventAccepted();
-						*(DWORD*)Result = 1;
-						return;
-					}
-				}
-				else if( FD_ISSET( (SOCKET)MainSocket, &exceptFDS ) != 0 )
-				{
-					// Exception occured.
-					*(DWORD*)Result = 0;
-					return;
-				}
-				else
-				{
-					//debugf( NAME_Log, "TcpLink: No response");
-					// Try again through the loop
-					*(DWORD*)Result = 1;
-				}
-			}
-			*(DWORD*)Result = 1;
-			return;
-		}
-		else
-		{
-			// Already connected!! Do nothing.
-			//debugf( NAME_Log, "TcpLink: Error: Already connected.");
-			*(DWORD*)Result = 0;
-			return;
-		}
+		*(DWORD*)Result = 0;
+		return;
 	}
-	else
-	{
-		if( InitWSAMain( this ) != 0 )
-		{
-			// Error is WSAGetLastError()
-			debugf( NAME_Log, "TcpLink: WSAInitialize failed (%i)", WSAGetLastError() );			
-			*(DWORD*)Result = 0;
-			return;
-		}
-	}
-
-	*(DWORD*)Result = 0;
-	unguardexec;
+	KhgTcpSetState( this, 2 ); // STATE_Listening
+	*(DWORD*)Result = 1;
+	unguard;
 }
 AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execListen );
 
 //
-// Try to connect to a remote host.
+// Open(IpAddr Addr) -> bool
 //
 void ATcpLink::execOpen( FFrame& Stack, BYTE*& Result )
 {
 	guard(ATcpLink::execOpen);
-	P_GET_STRING( OpenURL );
-	P_GET_INT   ( OpenPort );
+	P_GET_STRUCT(FIpAddr,Addr);
 	P_FINISH;
 
-	SOCKADDR_IN addrServer;
-	fd_set		writeFDS, exceptFDS;
-	timeval		waitTime={0,0};
-	int         numSockets, errNum, i;
-
-	// Check that winsock and the main socket are initialized
-	if( bWSAInitialized && bSocketInitialized )
+	INT Fd = (INT)socket( AF_INET, SOCK_STREAM, IPPROTO_TCP );
+	if( Fd < 0 || Addr.Port == 0 )
 	{
-		if( ConnectSocket == INVALID_SOCKET )
-		{
-			addrServer.sin_family	   = AF_INET;
-			addrServer.sin_port	 	   = htons( OpenPort );
-			addrServer.sin_addr.s_addr = inet_addr( OpenURL );
-
-			if( connect( (SOCKET)MainSocket, (LPSOCKADDR)&addrServer, sizeof(addrServer)) == SOCKET_ERROR )
-			{
-				errNum = WSAGetLastError();
-				if( errNum == WSAEWOULDBLOCK )
-				{
-					for( i=0; i<200; i++ )
-					{
-						// Check if the socket is writeable, which would indicate
-						// that connection is successful.
-						FD_ZERO( &writeFDS );
-						FD_SET( (SOCKET)MainSocket, &writeFDS );
-						FD_ZERO( &exceptFDS );
-						FD_SET( (SOCKET)MainSocket, &exceptFDS );
-						numSockets = select( 0, NULL, &writeFDS, &exceptFDS, &waitTime );
-						
-						if( numSockets == SOCKET_ERROR )
-						{
-							// BAD Exception
-							*(DWORD*)Result = 0;
-							return;
-						}
-						else if( FD_ISSET( (SOCKET)MainSocket, &writeFDS ) != 0 )
-						{
-							// The socket we passed is writable, meaning connect.
-							//debugf( NAME_Log, "Connected!." );
-							LinkState = TCP_Open;
-							ConnectSocket = MainSocket;		// For consistency
-	
-							if( strlen( OpenURL ) < 80 )
-								memcpy( URL, OpenURL, strlen( OpenURL ) );
-							Port = OpenPort;
-							eventConnected();
-							*(DWORD*)Result = 1;
-							return;
-						}
-						else if( FD_ISSET( (SOCKET)MainSocket, &exceptFDS ) != 0 )
-						{
-							// Exception occured
-							*(DWORD*)Result = 0;
-							return;
-						}
-						else
-						{
-							// The socket wasn't writable, don't understand why
-							// Try again
-							*(DWORD*)Result = 1;
-						}
-					}
-					return;
-				}
-				else if( errNum == WSAEISCONN )
-				{
-					// Connect successful
-					//debugf( NAME_Log, "Connected!." );
-					LinkState = TCP_Open;
-					ConnectSocket = MainSocket;		// For consistency
-
-					if( strlen( OpenURL ) < 80 )
-						memcpy( URL, OpenURL, strlen( OpenURL ) );
-					Port = OpenPort;
-					eventConnected();
-					*(DWORD*)Result = 1;
-					return;
-				}
-			}
-			else
-			{
-				// Connect successful
-				//debugf( NAME_Log, "Connected!." );
-				LinkState = TCP_Open;
-				ConnectSocket = MainSocket;		// For consistency
-
-				if( strlen( OpenURL ) < 80 )
-					memcpy( URL, OpenURL, strlen( OpenURL ) );
-				Port = OpenPort;
-				eventConnected();
-				*(DWORD*)Result = 1;
-			}
-			
-			// Unable to connect
-			//debugf( NAME_Log, "TcpLink: Unable to connect.");
-			*(DWORD*)Result = 1;
-			return;
-		}
-		else
-		{
-			// Already connected!! Do nothing.
-			//debugf( NAME_Log, "TcpLink: Error: Already connected.");
-			*(DWORD*)Result = 0;
-			return;
-		}
-	}
-	else
-	{
-		if( InitWSAMain( this ) != 0 )
-		{
-			// Error is WSAGetLastError()
-			debugf( NAME_Log, "TcpLink: WSAInitialize failed (%i)", WSAGetLastError() );			
-			*(DWORD*)Result = 0;
-			return;
-		}
+		*(DWORD*)Result = 0;
+		return;
 	}
 
-	*(DWORD*)Result = 0;
-	unguardexec;
+	sockaddr_in To;
+	appMemset( &To, 0, sizeof(To) );
+	To.sin_family      = AF_INET;
+	To.sin_port        = htons( (_WORD)Addr.Port );
+	To.sin_addr.s_addr = htonl( Addr.Addr );
+
+	INT Flags = fcntl( Fd, F_GETFL, 0 );
+	if( Flags >= 0 )
+		fcntl( Fd, F_SETFL, Flags | O_NONBLOCK );
+
+	INT rc = connect( Fd, (sockaddr*)&To, sizeof(To) );
+	if( rc != 0 && errno != EINPROGRESS )
+	{
+		closesocket( Fd );
+		*(DWORD*)Result = 0;
+		return;
+	}
+
+	KhgSetIntProp( this, "Socket", Fd );
+	KhgSetIntProp( this, "RemoteSocket", Fd );
+	KhgSetIntProp( this, "RemoteAddr", (INT)Addr.Addr ); // best-effort; script struct is native-sized
+	KhgTcpSetState( this, 3 ); // STATE_Connecting
+
+	if( rc == 0 )
+	{
+		KhgTcpSetState( this, 4 ); // STATE_Connected
+		KhgTcpFire( this, IPDRV_Opened );
+	}
+	*(DWORD*)Result = 1;
+	unguard;
 }
 AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execOpen );
 
 //
-// Close the connection.
+// Close() -> bool
 //
 void ATcpLink::execClose( FFrame& Stack, BYTE*& Result )
 {
 	guard(ATcpLink::execClose);
 	P_FINISH;
 
-	if( LinkState == TCP_Open )
-	{
-		// Close the connection
-		if( MainSocket == ConnectSocket ) MainSocket = INVALID_SOCKET;
-
-		if( closesocket( (SOCKET)ConnectSocket ) == SOCKET_ERROR )
-		{
-			// Error is WSAGetLastError
-			debugf( NAME_Log, "TcpLink: Error while attempting to close connection socket (%i)", WSAGetLastError() );
-		}
-		else
-		{
-			// Reset variables
-			bSocketBound = 0;
-			if( MainSocket != INVALID_SOCKET )
-			{
-				if( closesocket( (SOCKET)MainSocket ) == SOCKET_ERROR )
-				{
-					// Error is WSAGetLastError
-					debugf( NAME_Log, "TcpLink: Error while attempting to close main socket (%i)", WSAGetLastError() );
-				}
-			}
-			bSocketInitialized = 0;
-			MainSocket = ConnectSocket = INVALID_SOCKET;
-			LinkState = TCP_Closed;
-			URL[0]='\0';
-			Port=0;
-		}
-	}
-
-	unguardexec;
+	INT Fd = KhgGetIntProp( this, "Socket", 0 );
+	INT Remote = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Remote > 0 && Remote != Fd )
+		closesocket( Remote );
+	if( Fd > 0 )
+		closesocket( Fd );
+	KhgSetIntProp( this, "Socket", 0 );
+	KhgSetIntProp( this, "RemoteSocket", 0 );
+	KhgTcpSetState( this, 0 );
+	KhgTcpFire( this, IPDRV_Closed );
+	*(DWORD*)Result = 1;
+	unguard;
 }
 AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execClose );
 
 //
-// Send text.
+// IsConnected() -> bool
+//
+void ATcpLink::execIsConnected( FFrame& Stack, BYTE*& Result )
+{
+	guard(ATcpLink::execIsConnected);
+	P_FINISH;
+	INT Fd = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Fd <= 0 )
+	{
+		*(DWORD*)Result = 0;
+		return;
+	}
+	sockaddr_in Peer;
+	socklen_t Len = sizeof(Peer);
+	*(DWORD*)Result = (getpeername( Fd, (sockaddr*)&Peer, &Len ) == 0);
+	unguard;
+}
+AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execIsConnected );
+
+//
+// IsDataPending() -> bool
+//
+void ATcpLink::execIsDataPending( FFrame& Stack, BYTE*& Result )
+{
+	guard(ATcpLink::execIsDataPending);
+	P_FINISH;
+	INT Fd = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Fd <= 0 )
+	{
+		*(DWORD*)Result = 0;
+		return;
+	}
+	fd_set Set;
+	FD_ZERO( &Set );
+	FD_SET( Fd, &Set );
+	timeval Tv;
+	Tv.tv_sec = 0;
+	Tv.tv_usec = 0;
+	*(DWORD*)Result = (select( Fd+1, &Set, NULL, NULL, &Tv ) > 0);
+	unguard;
+}
+AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execIsDataPending );
+
+//
+// SendText(string[240]) -> int
 //
 void ATcpLink::execSendText( FFrame& Stack, BYTE*& Result )
 {
 	guard(ATcpLink::execSendText);
-	P_GET_STRING( Str );
-	P_GET_INT( Offset );
+	P_GET_STRING(Str);
 	P_FINISH;
-	
-	int NumSent, StringLen = strlen((char*)Str)+1;		// add 1, strlen does not include NULL
-
-	if( LinkState == TCP_Open )
+	INT Fd = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Fd <= 0 || !Str )
 	{
-		if( Offset < StringLen )
-		{
-			NumSent = send( (SOCKET)ConnectSocket, (char *)(Str+Offset), StringLen-Offset, 0);
-
-			if( NumSent == SOCKET_ERROR )
-			{
-				NumSent = 0;
-				// Could not send.
-			}
-			//debugf( NAME_Log, "TcpLink: Sent %i characters. Stringlen=%i", NumSent, StringLen );
-			*(DWORD*)Result = NumSent;
-			return;
-		}
+		*(INT*)Result = -1;
+		return;
 	}
-
-	*(DWORD*)Result = 0;
-	unguardexec;
+	INT Len = appStrlen( Str );
+	*(INT*)Result = (INT)send( Fd, Str, Len, 0 );
+	unguard;
 }
 AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execSendText );
 
 //
-// Read text
-//
-void ATcpLink::execReadText( FFrame& Stack, BYTE*& Result )
-{
-	// Returns the number of characters recieved, not including
-	// the terminating NULL.
-	
-	guard(ATcpLink::execReadBinary);
-	P_GET_STRING( Str );
-	P_GET_INT( ReadLen );
-	P_FINISH;
-
-	int numRcvd;
-
-	if( LinkState == TCP_Open )
-	{
-		// Assume that ReadLen is less than the length of the buffer
-		numRcvd = recv( (SOCKET)ConnectSocket, (char *)Str, ReadLen, 0 );
-		if( numRcvd == SOCKET_ERROR ) 
-			numRcvd = 0;
-		// Add a terminating NULL to the end of the string
-		Str[numRcvd] = '\0';
-		*(DWORD*)Result = numRcvd;
-		return;
-	}
-
-	// Make sure it's a valid string before returning it
-	Str[0] = '\0';
-	*(DWORD*)Result = 0;
-	unguardexec;
-}
-AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execReadText );
-
-//
-// Send raw binary data.
+// SendBinary(byte B[240]) -> int
 //
 void ATcpLink::execSendBinary( FFrame& Stack, BYTE*& Result )
 {
 	guard(ATcpLink::execSendBinary);
-	P_GET_INT(Count);
-	//P_GET_STRING_REF(out byte b[240]);
+	struct FByte240 { BYTE B[240]; };
+	P_GET_STRUCT(FByte240,Data);
 	P_FINISH;
-
-	// This is currently broken because UnrealScript doesn't
-	// support passing arrays to intrinsics.
-
-	unguardexec;
+	INT Fd = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Fd <= 0 )
+	{
+		*(INT*)Result = -1;
+		return;
+	}
+	*(INT*)Result = (INT)send( Fd, (char*)Data.B, 240, 0 );
+	unguard;
 }
 AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execSendBinary );
 
 //
-// Extract.
+// ReadText(out string[240]) -> int
+//
+void ATcpLink::execReadText( FFrame& Stack, BYTE*& Result )
+{
+	guard(ATcpLink::execReadText);
+	P_GET_STRING_REF(Str);
+	P_FINISH;
+	INT Fd = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Fd <= 0 )
+	{
+		*(INT*)Result = -1;
+		return;
+	}
+	INT Got = (INT)recv( Fd, Str, 239, 0 );
+	if( Got > 0 )
+		Str[Got] = 0;
+	*(INT*)Result = Got;
+	unguard;
+}
+AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execReadText );
+
+//
+// ReadBinary(out byte B[240]) -> int
 //
 void ATcpLink::execReadBinary( FFrame& Stack, BYTE*& Result )
 {
 	guard(ATcpLink::execReadBinary);
-	P_GET_INT(Count);
-	//P_GET_STRING(byte b[240]);
+	struct FByte240 { BYTE B[240]; };
+	P_GET_STRUCT_REF(FByte240,Data);
 	P_FINISH;
-
-	// This is currently broken because UnrealScript doesn't
-	// support passing arrays to intrinsics.
-
-	unguardexec;
+	INT Fd = KhgGetIntProp( this, "RemoteSocket", 0 );
+	if( Fd <= 0 )
+	{
+		*(INT*)Result = -1;
+		return;
+	}
+	*(INT*)Result = (INT)recv( Fd, (char*)Data->B, 240, 0 );
+	unguard;
 }
 AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execReadBinary );
-
-
-//
-// Return last error which occured with Winsock.
-//
-void ATcpLink::execGetLastError( FFrame& Stack, BYTE*& Result )
-{
-	guard(ATcpLink::execGetLastError);
-	P_FINISH;
-	*(DWORD*)Result = WSAGetLastError();
-	unguardexec;
-}
-AUTOREGISTER_INTRINSIC( ATcpLink, INDEX_NONE, execGetLastError );
-
 
 /*-----------------------------------------------------------------------------
 	The End.

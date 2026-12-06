@@ -20,6 +20,10 @@
 
 IMPLEMENT_CLASS(UGameEngine);
 
+// Installed by IpDrv at first socket use (see IpDrv/Src/UdpLink.cpp).
+void (*GNetTickHook)() = NULL;
+void (*GNetActorDestroyedHook)( AActor* ) = NULL;
+
 /*-----------------------------------------------------------------------------
 	Temporary.
 -----------------------------------------------------------------------------*/
@@ -1167,6 +1171,12 @@ void UGameEngine::Tick( FLOAT DeltaSeconds )
 	if( Client && Client->Viewports.Num() && Client->Viewports(0)->Actor->XLevel!=GLevel )
 		Client->Viewports(0)->Actor->XLevel->Tick( LEVELTICK_All, DeltaSeconds );
 	uunclock(GameCycles);
+	unguard;
+
+	// Service native IpDrv sockets (UdpLink/TcpLink) after actors tick.
+	guard(NetTickHook);
+	if( GNetTickHook )
+		GNetTickHook();
 	unguard;
 
 	// Handle server travelling.

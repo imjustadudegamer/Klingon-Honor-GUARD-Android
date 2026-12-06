@@ -39,18 +39,7 @@ UBOOL GInitialized;
 	Host resolution thread.
 -----------------------------------------------------------------------------*/
 
-struct FResolveInfo
-{
-	in_addr Addr;
-	DWORD   ThreadId;
-	char    HostName[256];
-	char    Error   [256];
-	FResolveInfo( const char* InHostName )
-	{	
-		appStrcpy( HostName, InHostName );
-		*Error = 0;
-	}
-};
+
 #ifdef PLATFORM_WIN32
 DWORD __stdcall ResolveThreadEntry( void* Arg )
 #else
@@ -66,6 +55,61 @@ void* ResolveThreadEntry( void* Arg )
 		Info->Addr = *(in_addr*)( *HostEnt->h_addr_list );
 	Info->ThreadId = 0;
 	return 0;
+}
+
+/*-----------------------------------------------------------------------------
+	Local IPv4 address.
+
+	Do not use gethostbyname(hostname) here: on Android that can block the game
+	thread for seconds (and fail with a device name that the DNS resolver does
+	not know).  Enumerate interfaces with SIOCGIFCONF instead, which is
+	available on API 23.
+-----------------------------------------------------------------------------*/
+static in_addr KhgGetLocalIPv4()
+{
+	in_addr Result;
+	Result.s_addr = htonl( INADDR_LOOPBACK );
+
+	INT Probe = (INT)socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
+	if( Probe < 0 )
+		return Result;
+
+	char IfBuf[4096];
+	appMemset( IfBuf, 0, sizeof(IfBuf) );
+	struct ifconf IfConf;
+	appMemset( &IfConf, 0, sizeof(IfConf) );
+	IfConf.ifc_len = sizeof(IfBuf);
+	IfConf.ifc_buf = IfBuf;
+	if( ioctl( Probe, SIOCGIFCONF, &IfConf ) == 0 )
+	{
+		char* Ptr = IfBuf;
+		char* End = IfBuf + IfConf.ifc_len;
+		while( Ptr + sizeof(struct ifreq) <= End )
+		{
+			struct ifreq* Ifr = (struct ifreq*)Ptr;
+			Ptr += sizeof(struct ifreq);
+			if( Ifr->ifr_addr.sa_family != AF_INET )
+				continue;
+
+			struct ifreq FlagsReq;
+			appMemset( &FlagsReq, 0, sizeof(FlagsReq) );
+			appStrncpy( FlagsReq.ifr_name, Ifr->ifr_name, IFNAMSIZ-1 );
+			if( ioctl( Probe, SIOCGIFFLAGS, &FlagsReq ) != 0 )
+				continue;
+			if( !(FlagsReq.ifr_flags & IFF_UP) || (FlagsReq.ifr_flags & IFF_LOOPBACK) )
+				continue;
+
+			in_addr Candidate = ((sockaddr_in*)&Ifr->ifr_addr)->sin_addr;
+			DWORD HostOrder = ntohl( Candidate.s_addr );
+			if( HostOrder != 0 && (HostOrder >> 24) != 127 )
+			{
+				Result = Candidate;
+				break;
+			}
+		}
+	}
+	closesocket( Probe );
+	return Result;
 }
 
 /*-----------------------------------------------------------------------------
@@ -330,13 +374,11 @@ UBOOL UTcpNetDriver::Init( UBOOL Connect, FNetworkNotify* InNotify, FURL& URL, c
 	if( !InitSockets(Error256) )
 		return 0;
 
-	// Get this host name.
+	// Get this host name for logging only.  Do not fail if it is unavailable:
+	// the driver can still bind INADDR_ANY and advertise the first interface IP.
 	if( gethostname( HostName, 256 ) )
-	{
-		appSprintf( Error256, "Not Connected To The Internet" );
-		return 0;
-	}
-    debugf( NAME_Init, "WinSock gethostname: %s", HostName );
+		appStrcpy( HostName, "localhost" );
+	debugf( NAME_Init, "Network host name: %s", HostName );
 	char Home[256];
 	if( Parse(appCmdLine(),"MULTIHOME=",Home,ARRAY_COUNT(Home)) )
 	{
@@ -357,13 +399,10 @@ UBOOL UTcpNetDriver::Init( UBOOL Connect, FNetworkNotify* InNotify, FURL& URL, c
 	}
 	else
 	{
-		HOSTENT* HostEnt = gethostbyname( HostName ); 
-		if( HostEnt==NULL || HostEnt->h_addrtype!=PF_INET )
-		{
-			appStrcpy( Error256, "Not Connected To The Internet" );
-			return 0;
-		}
-		HostAddr = *(in_addr*)( *HostEnt->h_addr_list );
+		// No blocking gethostbyname() on the game thread.  Use the first
+		// non-loopback IPv4 interface; fall back to 127.0.0.1 if the device is
+		// offline, so hosting still starts and the UI can explain the LAN issue.
+		HostAddr = KhgGetLocalIPv4();
 	}
 
 	// Create UDP socket and enable broadcasting.
@@ -400,7 +439,11 @@ UBOOL UTcpNetDriver::Init( UBOOL Connect, FNetworkNotify* InNotify, FURL& URL, c
 	{
 		// Init as a server.
 		Parse( appCmdLine(), "PORT=", URL.Port );
+		if( URL.Port <= 0 || URL.Port > 65535 )
+			URL.Port = 7777;
 		LocalAddr.sin_port = htons(URL.Port);
+		INT Reuse = 1;
+		setsockopt( Socket, SOL_SOCKET, SO_REUSEADDR, (char*)&Reuse, sizeof(Reuse) );
 		URL.Host.Setf
 		(
 			"%i.%i.%i.%i",

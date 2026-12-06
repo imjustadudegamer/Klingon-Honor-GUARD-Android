@@ -319,6 +319,8 @@ UBOOL ULevel::DestroyActor( AActor* ThisActor, UBOOL bNetForce )
 	guard(ShutupSound);
 	if( Engine->Audio )
 		Engine->Audio->NoteDestroy( ThisActor );
+	if( GNetActorDestroyedHook )
+		GNetActorDestroyedHook( ThisActor );
 	ThisActor->ConditionalDestroy();
 	unguard;
 

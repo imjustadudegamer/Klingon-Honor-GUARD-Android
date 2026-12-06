@@ -3275,6 +3275,7 @@ static void PlatformPreInit()
 #define MAX_PATH 1024
 static char GAndroidRootPath[MAX_PATH] = "";
 static volatile UBOOL GAndroidAppSuspended = false;
+static UEngine* GAndroidGameEngine = NULL;
 static Uint32 GAndroidIgnoreQuitUntilTicks = 0;
 static INT GAndroidRunSerial = 0;
 
@@ -4029,6 +4030,19 @@ static void UE1AndroidShowMicroProseSplashOnce( UEngine* Engine )
 }
 #endif
 
+#if defined(PLATFORM_ANDROID)
+extern "C" void UE1AndroidOnNetworkChanged( int State )
+{
+	__android_log_print( ANDROID_LOG_INFO, "UE1Net", "network changed state=%d", State );
+	if( State == 0 && GAndroidGameEngine )
+	{
+		UGameEngine* Game = Cast<UGameEngine>( GAndroidGameEngine );
+		if( Game )
+			Game->CancelPending();
+	}
+}
+#endif
+
 //
 // Unreal's main message loop.  All windows in Unreal receive messages
 // somewhere below this function on the stack.
@@ -4039,6 +4053,7 @@ void MainLoop( UEngine* Engine )
 
 	GIsRunning = 1;
 #if defined(PLATFORM_ANDROID)
+	GAndroidGameEngine = Engine;
 	UE1AndroidPlayIntroFMVOnce( Engine );   // [KHG] intro FMV before the menu (UNREAL_ANDROID_INTRO_FMV_V1)
 	UE1AndroidShowMicroProseSplashOnce( Engine );   // [KHG] MicroProse splash after the intro (UNREAL_ANDROID_MICROPROSE_SPLASH_V1)
 #endif

@@ -551,6 +551,16 @@ static SWORD UE1AndroidNativeTriggerToAxis( FLOAT A, FLOAT B, FLOAT Deadzone )
 }
 
 
+extern "C" void UE1AndroidOnNetworkChanged( int State );
+
+// Multiplayer: the Java KhgNetworkMonitor reports Wi-Fi/mobile transitions.
+// Keep this off the game thread's heavy paths; it only logs and cancels a
+// pending connect so Join errors out instead of freezing.
+extern "C" JNIEXPORT void JNICALL Java_com_khg_android_UnrealSDLActivity_nativeAndroidNetworkChanged( JNIEnv*, jclass, jint State )
+{
+	UE1AndroidOnNetworkChanged( (int)State );
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_com_khg_android_UnrealSDLActivity_nativeAndroidControllerIsEnabled( JNIEnv*, jclass )
 {
 	return GAndroidNativeControllerRuntimeEnabled ? JNI_TRUE : JNI_FALSE;

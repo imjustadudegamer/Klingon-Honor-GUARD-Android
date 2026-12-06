@@ -3,6 +3,7 @@ project(IpDrv CXX)
 set(SRC_FILES
   "Src/TcpLink.cpp"
   "Src/UdpLink.cpp"
+  "Src/InternetLink.cpp"
   "Src/IpDrv.cpp"
   "Src/UnSocket.cpp"
 )
