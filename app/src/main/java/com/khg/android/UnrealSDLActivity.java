@@ -73,6 +73,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
     private static native void nativeAndroidTouchLookV101(float x, float y); // UNREAL_ANDROID_TOUCH_RIGHT_LOOK_UT99_V129 fallback
     private static native void nativeAndroidTouchLookV124(float x, float y); // UNREAL_ANDROID_TOUCH_OVERLAY_V125 fallback
     public static native void nativeAndroidNetworkChanged(int state); // multiplayer LAN lifecycle
+    public static native boolean nativeAndroidCancelPending();
 
     private void resetAndroidNativeControllerState() {
         try {
@@ -247,6 +248,9 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
     public void onBackPressed() {
         // Fallback for gesture-nav devices that deliver Back here instead of via dispatchKeyEvent.
         // Do NOT call super (that would finish the Activity / quit the game).
+        try {
+            if (nativeAndroidCancelPending()) return; // multiplayer: cancel a pending connect first
+        } catch (Throwable ignored) {}
         sendNativeMenuToggleV142();
     }
 

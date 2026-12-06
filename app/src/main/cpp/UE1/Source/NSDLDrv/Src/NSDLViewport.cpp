@@ -552,6 +552,12 @@ static SWORD UE1AndroidNativeTriggerToAxis( FLOAT A, FLOAT B, FLOAT Deadzone )
 
 
 extern "C" void UE1AndroidOnNetworkChanged( int State );
+extern "C" int UE1AndroidCancelPending();
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_khg_android_UnrealSDLActivity_nativeAndroidCancelPending( JNIEnv*, jclass )
+{
+	return UE1AndroidCancelPending() ? JNI_TRUE : JNI_FALSE;
+}
 
 // Multiplayer: the Java KhgNetworkMonitor reports Wi-Fi/mobile transitions.
 // Keep this off the game thread's heavy paths; it only logs and cancels a

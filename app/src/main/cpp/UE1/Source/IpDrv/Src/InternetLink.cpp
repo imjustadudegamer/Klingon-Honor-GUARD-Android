@@ -158,7 +158,11 @@ void AInternetLink::execResolve( FFrame& Stack, BYTE*& Result )
 	INT Old = KhgGetIntProp( this, "PrivateResolveInfo", 0 );
 	if( Old )
 	{
-		KhgFreeResolve( Old );
+		FResolveInfo* OldInfo = KhgGetResolve( Old );
+		// Never delete a request while its thread is still running; leave it
+		// for the side-table slot to be reclaimed later.
+		if( OldInfo && OldInfo->ThreadId == 0 )
+			KhgFreeResolve( Old );
 		KhgSetIntProp( this, "PrivateResolveInfo", 0 );
 	}
 

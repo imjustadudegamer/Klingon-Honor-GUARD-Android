@@ -298,6 +298,8 @@ void UGameEngine::CancelPending()
 	{
 		delete GPendingLevel;
 		GPendingLevel = NULL;
+		if( Client && Client->Viewports.Num() )
+			SetProgress( "", "", 0.0 );
 	}
 	unguard;
 }

@@ -52,6 +52,7 @@ class ENGINE_API UGameEngine : public UEngine
 	virtual ULevel* LoadMap( const FURL& URL, UPendingLevel* Pending, char* Error256 );
 	virtual void SaveGame( INT Position );
 	virtual void CancelPending();
+	UBOOL HasPendingLevel() { return GPendingLevel != NULL; }
 	virtual void PaintProgress();
 };
 

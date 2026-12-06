@@ -647,8 +647,21 @@ void UClass::Bind()
 		if( ClassPtr )
 			Constructor = ClassPtr->Constructor;
 		else if( !GIsEditor )
+		{
 			// [KHG] build-219 marks some classes intrinsic that this engine implements as script classes (e.g. Engine.Light), with no autoclass<Name> export; warn instead of fataling and fall through to the superclass-constructor chase so they behave as ordinary script classes.
-			debugf( NAME_Warning, "[KHG] No native impl for intrinsic class %s; using script-class (super constructor) fallback", GetPathName() );
+			//
+			// IpDrv is deliberately script-backed in this port: InternetLink/UdpLink/TcpLink keep
+			// their compiled property layout and bind their FUNC_Intrinsic functions to the
+			// intA<Class>exec<Func> exports in IpDrv/Src/InternetLink.cpp/UdpLink.cpp/TcpLink.cpp.
+			// Do not warn for those three; the class replacement path was the original ABI bug.
+			const UBOOL bScriptBackedIpDrv =
+				!appStricmp( GetParent()->GetName(), "IpDrv" ) &&
+				(	!appStricmp( GetName(), "InternetLink" )
+				||	!appStricmp( GetName(), "UdpLink" )
+				||	!appStricmp( GetName(), "TcpLink" ) );
+			if( !bScriptBackedIpDrv )
+				debugf( NAME_Warning, "[KHG] No native impl for intrinsic class %s; using script-class (super constructor) fallback", GetPathName() );
+		}
 	}
 	if( !Constructor && GetSuperClass() )
 	{

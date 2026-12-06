@@ -4031,6 +4031,20 @@ static void UE1AndroidShowMicroProseSplashOnce( UEngine* Engine )
 #endif
 
 #if defined(PLATFORM_ANDROID)
+extern "C" int UE1AndroidCancelPending()
+{
+	if( !GAndroidGameEngine )
+		return 0;
+	UGameEngine* Game = Cast<UGameEngine>( GAndroidGameEngine );
+	if( Game && Game->HasPendingLevel() )
+	{
+		Game->CancelPending();
+		__android_log_print( ANDROID_LOG_INFO, "UE1Net", "pending connect cancelled by user" );
+		return 1;
+	}
+	return 0;
+}
+
 extern "C" void UE1AndroidOnNetworkChanged( int State )
 {
 	__android_log_print( ANDROID_LOG_INFO, "UE1Net", "network changed state=%d", State );
