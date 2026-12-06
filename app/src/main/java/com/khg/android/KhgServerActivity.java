@@ -21,6 +21,14 @@ public class KhgServerActivity extends UnrealSDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 9001);
+            }
+        } catch (Throwable ignored) {}
+
+        try {
             if (Build.VERSION.SDK_INT >= 26)
                 startForegroundService(new Intent(this, KhgServerService.class));
             else
