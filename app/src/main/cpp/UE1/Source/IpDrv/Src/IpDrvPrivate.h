@@ -53,7 +53,7 @@ struct FIpAddr
 struct FResolveInfo
 {
 	in_addr Addr;
-	DWORD ThreadId;
+	volatile DWORD ThreadId;
 	char    HostName[256];
 	char    Error[256];
 

@@ -504,7 +504,7 @@ UBOOL UTcpNetDriver::Init( UBOOL Connect, FNetworkNotify* InNotify, FURL& URL, c
 				(void*)GetServerConnection()->ResolveInfo,
 				"ResolveThread",
 				true,
-				&GetServerConnection()->ResolveInfo->ThreadId
+				(DWORD*)&GetServerConnection()->ResolveInfo->ThreadId
 			);
 		}
 
@@ -670,6 +670,22 @@ INT UTcpNetDriver::Exec( const char* Cmd, FOutputDevice* Out )
 	guard(UTcpNetDriver::Exec);
 	if( ParseCommand(&Cmd,"TESTNET") )
 	{
+		return 1;
+	}
+	else if( ParseCommand(&Cmd,"NETINFO") )
+	{
+		Out->Logf( "KHG multiplayer network status:" );
+		Out->Logf( "   local IP: %i.%i.%i.%i", IPBYTE(HostAddr,1), IPBYTE(HostAddr,2), IPBYTE(HostAddr,3), IPBYTE(HostAddr,4) );
+		Out->Logf( "   game UDP port: %i", GetServerConnection() ? GetServerConnection()->URL.Port : ntohs(LocalAddr.sin_port) );
+		Out->Logf( "   beacon listen/reply ports: 7778 / 7776 (IpDrv.UdpBeacon config)" );
+		Out->Logf( "   internet hosting: forward UDP 7777 (game) and 7778 (LAN beacon) on the router" );
+		if( GetServerConnection() )
+		{
+			char D[256];
+			Out->Logf( "   client: %s", GetServerConnection()->Describe(D) );
+		}
+		else
+			Out->Logf( "   mode: listen server (%i client connection(s))", Connections.Num() );
 		return 1;
 	}
 	else if( ParseCommand(&Cmd,"SOCKETS") )

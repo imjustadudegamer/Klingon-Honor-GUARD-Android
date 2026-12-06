@@ -176,14 +176,18 @@ void AInternetLink::execResolve( FFrame& Stack, BYTE*& Result )
 	Addr.s_addr = inet_addr( Domain );
 	if( Addr.s_addr != INADDR_NONE )
 	{
-		KhgFireResolved( this, ntohl( Addr.s_addr ) );
+		// Queue the result for KhgIpDrvTick instead of calling ProcessEvent
+		// reentrantly from inside the Resolve() intrinsic.
+		FResolveInfo* Info = new FResolveInfo( Domain );
+		Info->Addr = Addr;
+		Info->ThreadId = 0;
+		KhgSetIntProp( this, "PrivateResolveInfo", KhgStoreResolve( Info ) );
 		return;
 	}
 
 	FResolveInfo* Info = new FResolveInfo( Domain );
 	KhgSetIntProp( this, "PrivateResolveInfo", KhgStoreResolve( Info ) );
-	DWORD ThreadId = 0;
-	appThreadSpawn( (THREAD_FUNC)ResolveThreadEntry, Info, "KHGResolve", true, &ThreadId );
+	appThreadSpawn( (THREAD_FUNC)ResolveThreadEntry, Info, "KHGResolve", true, (DWORD*)&Info->ThreadId );
 	unguard;
 }
 AUTOREGISTER_INTRINSIC( AInternetLink, INDEX_NONE, execResolve );
