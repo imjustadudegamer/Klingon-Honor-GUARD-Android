@@ -91,11 +91,16 @@ It is not reachable from the normal launcher; the intended launch path is:
 
 ```bash
 adb shell am start -n com.khg.android/.MainActivity --ez khg_server true
+# optional map/game override, including a coop attempt:
+adb shell am start -n com.khg.android/.MainActivity --ez khg_server true \
+  --es khg_server_map M02 --es khg_server_game Klingons.CoopGame
 ```
 
-This path has not been runtime-validated. Android may pause/kill a headless
-server when the screen turns off; a foreground service is still required for
-reliable background hosting.
+`KhgServerService` is started as a foreground service and the activity holds
+`FLAG_KEEP_SCREEN_ON`. This path has not been runtime-validated; Android may
+still pause SDL when the activity is backgrounded, and the coop override only
+selects `CoopGame` on the requested map — it does not fix campaign scripts,
+coop starts, or save/hub assumptions.
 
 ## HUD visual check (needs a screenshot)
 
