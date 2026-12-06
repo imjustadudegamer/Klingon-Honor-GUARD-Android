@@ -14,6 +14,11 @@ UT99 Vulkan driver.
 No game data is included. You need your own retail copy of *Klingon Honor Guard* (original
 CD + patches, or an existing PC install) and you supply its data files yourself.
 
+This is part of my Android/Linux game-port projects, alongside
+[Voyager Elite Force: SP](https://github.com/imjustadudegamer/VoyagerSP-Android),
+[Elite Force II](https://github.com/imjustadudegamer/Provenance-Elite-Force-II-decomp-Android-linux),
+and [Voyager: HM](https://github.com/imjustadudegamer/VoyagerHM-Android).
+
 ## Features
 
 - **Vulkan renderer** — a from-scratch `VulkanDrv` render device draws the 3D BSP world with
@@ -128,11 +133,6 @@ Then build:
 
 Prerequisite versions, SDK component install, and how to deploy/run on a device are in
 **[docs/BUILD.md](docs/BUILD.md)**.
-
-## More projects
-
-I work on other Android and Linux game ports too. You can find the rest on my
-[GitHub profile](https://github.com/imjustadudegamer).
 
 ## License & credits
 
