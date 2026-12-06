@@ -16,6 +16,14 @@
 
 static int GUE1AndroidConfigAutosaveGuard = 0;
 
+// Release: keep only actionable config errors/warnings.  Set KHG_CONFIG_DIAG
+// to restore verbose save/load tracing in a local build.
+#if defined(NDEBUG) && !defined(KHG_CONFIG_DIAG)
+#define UE1CONFIG_INFO(...) ((void)0)
+#else
+#define UE1CONFIG_INFO(...) __android_log_print( ANDROID_LOG_INFO, "UE1Config", __VA_ARGS__ )
+#endif
+
 static const char* UE1AndroidConfigBaseName( const char* Filename )
 {
 	const char* Base = Filename ? Filename : "";
@@ -53,7 +61,7 @@ static const char* UE1AndroidRemapConfigFilename( const char* Filename, char* Ou
 	snprintf( Out, OutSize, "%s%s", appAndroidUnrealSystemDir(), UE1AndroidConfigBaseName( Filename ) );
 	Out[OutSize - 1] = 0;
 
-	__android_log_print( ANDROID_LOG_INFO, "UE1Config", "Config %s path: %s -> %s", ForWrite ? "save" : "load", Filename, Out );
+	UE1CONFIG_INFO( "Config %s path: %s -> %s", ForWrite ? "save" : "load", Filename, Out );
 
 	return Out;
 }
@@ -278,7 +286,10 @@ UBOOL FConfigFile::Write( const char* InFilename )
 		Dirty = false;
 
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
-	__android_log_print( ANDROID_LOG_INFO, "UE1Config", "FConfigFile::Write %s: %s", Ok ? "OK" : "FAILED", InFilename ? InFilename : "(null)" );
+	if( !Ok )
+		__android_log_print( ANDROID_LOG_ERROR, "UE1Config", "FConfigFile::Write FAILED: %s", InFilename ? InFilename : "(null)" );
+	else
+		UE1CONFIG_INFO( "FConfigFile::Write OK: %s", InFilename ? InFilename : "(null)" );
 #endif
 
 	return Ok;
@@ -381,7 +392,7 @@ void FConfigCache::Exit()
     if( !GUE1AndroidConfigAutosaveGuard )
     {
         GUE1AndroidConfigAutosaveGuard = 1;
-        __android_log_print(ANDROID_LOG_INFO, "UE1Config", "FConfigCache::Exit forcing SaveAllConfigs");
+        UE1CONFIG_INFO( "FConfigCache::Exit forcing SaveAllConfigs" );
         SaveAllConfigs();
         GUE1AndroidConfigAutosaveGuard = 0;
     }
@@ -446,7 +457,7 @@ UBOOL FConfigCache::SetString( const char* Section, const char *Key, const char*
 	if( Result && Cfg && Cfg->Dirty && !GUE1AndroidConfigAutosaveGuard )
 	{
 		GUE1AndroidConfigAutosaveGuard = 1;
-		__android_log_print( ANDROID_LOG_INFO, "UE1Config", "Autosave touched config: %s", Cfg->Filename );
+		UE1CONFIG_INFO( "Autosave touched config: %s", Cfg->Filename );
 		Cfg->Write( Cfg->Filename );
 		GUE1AndroidConfigAutosaveGuard = 0;
 	}
@@ -499,7 +510,7 @@ UBOOL FConfigCache::SaveAllConfigs()
 {
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
 // Trace every global config save attempt on Android.
-    __android_log_print(ANDROID_LOG_INFO, "UE1Config", "FConfigCache::SaveAllConfigs called");
+    UE1CONFIG_INFO( "FConfigCache::SaveAllConfigs called" );
 #endif
 
 	guard(FConfigCache::SaveAllConfigs);
