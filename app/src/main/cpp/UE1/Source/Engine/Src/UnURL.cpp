@@ -339,7 +339,13 @@ void FURL::String( FString& Result, UBOOL FullyQualified ) const
 UBOOL FURL::IsInternal() const
 {
 	guard(FURL::IsInternal);
-	return Protocol==DefaultProtocol;
+	// KHG's native protocol is "khg"; imported PC saves and some maps carry khg:
+	// URLs even when this port's [URL] Protocol is "unreal" (and vice versa). Both
+	// name the same internal game level, so the protocol alone must never turn a
+	// level transition into an external appLaunchURL.
+	return Protocol==DefaultProtocol
+		|| !appStricmp(*Protocol,"khg")
+		|| !appStricmp(*Protocol,"unreal");
 	unguard;
 }
 

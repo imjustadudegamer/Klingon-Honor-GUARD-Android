@@ -106,7 +106,7 @@ The port is now stable and plays end-to-end. A few rough edges remain:
 Everything needed to build is in this repository (the UE1 engine, SDL2, the renderer, audio, and
 the prebuilt SPIR-V shaders). No game data is required to build — only to run.
 
-Prerequisites: Android SDK (`android-36`), NDK `27.0.12077973`, CMake `3.22.1`, JDK 21,
+Prerequisites: Android SDK (`android-36`), NDK `29.0.14206865`, CMake `3.22.1`, JDK 21,
 Gradle 8.13. Point Gradle at your SDK with a `local.properties`:
 
 ```sh

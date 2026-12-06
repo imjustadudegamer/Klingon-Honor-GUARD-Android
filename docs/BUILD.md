@@ -12,7 +12,7 @@ against):
 |---|---|
 | Android SDK platform | `android-36` |
 | Build-tools | `36.0.0` |
-| NDK | `27.0.12077973` |
+| NDK | `29.0.14206865` |
 | CMake | `3.22.1` |
 | JDK | `21` |
 | Gradle | `8.13` |
@@ -20,7 +20,7 @@ against):
 You can install the SDK components from the command line:
 
 ```bash
-sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
 ```
 
 You also need `adb` and an **armeabi-v7a-capable** Android device (the current build targets

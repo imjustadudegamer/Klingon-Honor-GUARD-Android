@@ -697,7 +697,12 @@ final class UnrealDataPaths {
             // Player spawn resolves LoadClass("ini:DefaultPlayer.Class") from Unreal.ini (not User.ini).
             p = setIniValueIfAbsent(p, "DefaultPlayer", "Name", "Player");
             p = setIniValue(p, "DefaultPlayer", "Class", "Klingons.DMMale");
-            p = setIniValueIfAbsent(p, "URL", "Protocol", "unreal");
+            // KHG's native protocol is "khg" (the original default.ini uses it). PC
+            // saves/maps carry khg: URLs; when the port shipped Protocol=unreal, a
+            // level-exit Travel inherited khg: and Browse treated it as an external
+            // URL (appLaunchURL on Android = nothing), so the ending never advanced.
+            p = setIniValue(p, "URL", "Protocol", "khg");
+            p = setIniValueIfAbsent(p, "URL", "ProtocolDescription", "Khg Protocol");
             p = setIniValue(p, "URL", "MapExt", "unr");
             p = setIniValue(p, "URL", "SaveExt", "usa");
             p = setIniValue(p, "URL", "Port", "7777");

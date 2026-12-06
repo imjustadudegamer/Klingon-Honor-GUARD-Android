@@ -237,6 +237,7 @@ void UObject::execClassContext( FFrame& Stack, BYTE*& Result )
 
 	// Get class expression.
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 
 	// Execute expression in class context.
@@ -524,6 +525,7 @@ void UObject::execContext( FFrame& Stack, BYTE*& Result )
 
 	// Get actor variable.
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( this, Addr );
 
 	// Execute or skip the following expression in the actor's context.
@@ -615,10 +617,12 @@ void UObject::execStructCmpEq( FFrame& Stack, BYTE*& Result )
 
 	// Get first expression.
 	BYTE Buffer1[255], *Addr1=Buffer1;
+	appMemset( Buffer1, 0, sizeof(Buffer1) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( this, Addr1 );
 
 	// Get second expression.
 	BYTE Buffer2[255], *Addr2=Buffer2;
+	appMemset( Buffer2, 0, sizeof(Buffer2) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( this, Addr2 );
 
 	// Compare.
@@ -637,10 +641,12 @@ void UObject::execStructCmpNe( FFrame& Stack, BYTE*& Result )
 
 	// Get first expression.
 	BYTE Buffer1[MAX_STRING_CONST_SIZE], *Addr1=Buffer1;
+	appMemset( Buffer1, 0, sizeof(Buffer1) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( this, Addr1 );
 
 	// Get second expression.
 	BYTE Buffer2[MAX_STRING_CONST_SIZE], *Addr2=Buffer2;
+	appMemset( Buffer2, 0, sizeof(Buffer2) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( this, Addr2 );
 
 	// Compare.
@@ -659,6 +665,7 @@ void UObject::execStructMember( FFrame& Stack, BYTE*& Result )
 
 	// Get struct expression.
 	BYTE Buffer[255], *Addr = Result ? Buffer : NULL;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( this, Addr );
 
 	// Set result.
@@ -802,6 +809,7 @@ void UObject::execDynamicCast( FFrame& Stack, BYTE*& Result )
 
 	// Compile actor expression.
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 
 	UObject* Castee = *(UObject**)Addr;
@@ -820,6 +828,7 @@ void UObject::execMetaCast( FFrame& Stack, BYTE*& Result )
 
 	// Compile actor expression.
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 
 	UObject* Castee = *(UObject**)Addr;
@@ -995,6 +1004,7 @@ void UObject::execObjectToBool( FFrame& Stack, BYTE*& Result )
 {
 	guardSlow(UObject::execObjectToBool);
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 	*(DWORD*)Result = *(UObject**)Addr!=NULL;
 	unguardexecSlow;
@@ -1005,6 +1015,7 @@ void UObject::execObjectToString( FFrame& Stack, BYTE*& Result )
 {
 	guardSlow(UObject::execObjectToString);
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 	appStrcpy((char*)Result, *(UObject**)Addr ? (*(UObject**)Addr)->GetName() : "None");
 	unguardexecSlow;
@@ -1015,6 +1026,7 @@ void UObject::execNameToBool( FFrame& Stack, BYTE*& Result )
 {
 	guardSlow(UObject::execNameToBool);
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 	*(DWORD*)Result = *(FName*)Addr!=NAME_None ? 1 : 0;
 	unguardexecSlow;
@@ -1025,6 +1037,7 @@ void UObject::execNameToString( FFrame& Stack, BYTE*& Result )
 {
 	guardSlow(UObject::execNameToString);
 	BYTE Buffer[MAX_CONST_SIZE], *Addr=Buffer;
+	appMemset( Buffer, 0, sizeof(Buffer) );  // [KHG] zero before reading as pointer/struct (LP64)
 	Stack.Step( Stack.Object, Addr );
 	appStrcpy( (char*)Result, **(FName*)Addr );
 	unguardexecSlow;

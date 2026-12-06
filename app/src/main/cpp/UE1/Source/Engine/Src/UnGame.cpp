@@ -411,6 +411,15 @@ UBOOL UGameEngine::Browse( FURL URL, char* Error256 )
 				appUnlink( Temp );
 			}
 			LastURL = GLevel->URL;
+			// A save created by the original PC game carries a khg: URL while this
+			// port's config uses unreal: (or vice versa). Normalize the in-memory
+			// level URL so a later Travel builds a URL with the configured protocol
+			// instead of inheriting the save's and being mistaken for an external URL.
+			if( appStricmp(*LastURL.Protocol, *FURL::DefaultProtocol)!=0 )
+			{
+				LastURL.Protocol = FURL::DefaultProtocol;
+				GLevel->URL.Protocol = FURL::DefaultProtocol;
+			}
 			return 1;
 		}
 		else return 0;

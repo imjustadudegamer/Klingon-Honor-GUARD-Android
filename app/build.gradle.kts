@@ -24,8 +24,8 @@ android {
         applicationId = "com.khg.android"
         minSdk = 23
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.9.6"
+        versionCode = 11
+        versionName = "0.9.7"
 
         ndk {
             // Ship both ABIs: the proven 32-bit path plus arm64-v8a for modern devices.
@@ -43,7 +43,7 @@ android {
         }
     }
 
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "29.0.14206865"
 
     externalNativeBuild {
         cmake {
