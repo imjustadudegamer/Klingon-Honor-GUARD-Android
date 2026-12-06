@@ -218,6 +218,16 @@ int KhgConfigRepairFile(const char* Path, char* Err, int ErrSize)
 	KhgSetIfAbsent(Text, "Core.System", "Paths[4]", "../Music/*.umx");
 	KhgSetIfAbsent(Text, "Core.System", "Paths[5]", "../Meshes/*.u");
 
+	/* Linux desktop: enable mouse look on first run. The Android template
+	   ships bAlwaysMouseLook=False for its touch/right-stick path; Linux has a
+	   real mouse and no touch bLook hold, so that would leave vertical mouse
+	   look gated off. Apply once so a later in-game choice is preserved. */
+	if (Text.find("InputDefaultsApplied") == std::string::npos)
+	{
+		KhgForce(Text, "Engine.PlayerPawn", "bAlwaysMouseLook", "True");
+		KhgForce(Text, "KHG.Linux", "InputDefaultsApplied", "1");
+	}
+
 	/* Renderer: Vulkan only. */
 	KhgForce(Text, "Engine.Engine", "GameRenderDevice", "VulkanDrv.VulkanRenderDevice");
 	KhgForce(Text, "Engine.Engine", "WindowedRenderDevice", "VulkanDrv.VulkanRenderDevice");

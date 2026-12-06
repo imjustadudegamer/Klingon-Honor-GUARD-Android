@@ -48,7 +48,11 @@ UVulkanRenderDevice::UVulkanRenderDevice()
 	HighDetailActors = 1;
 	NoVolumetricBlend = 1;
 
+#if defined(PLATFORM_LINUX)
+	UseVSync = 1;          // Linux: stable FIFO presentation by default (avoids tearing)
+#else
 	UseVSync = 0;          // Android: present mode chosen by the swapchain; no vsync toggle
+#endif
 	AntialiasMode = 0;
 	UsePrecache = 1;
 	GammaMode = 0;

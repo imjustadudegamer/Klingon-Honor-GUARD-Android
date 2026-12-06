@@ -105,15 +105,15 @@ bool VulkanSwapChain::CreateSwapchain(int width, int height, int imageCount, boo
 	if (caps.PresentModes.empty())
 		VulkanError("No surface present modes supported");
 
-	bool supportsFifoRelaxed = std::find(caps.PresentModes.begin(), caps.PresentModes.end(), VK_PRESENT_MODE_FIFO_RELAXED_KHR) != caps.PresentModes.end();
 	bool supportsMailbox = std::find(caps.PresentModes.begin(), caps.PresentModes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != caps.PresentModes.end();
 	bool supportsImmediate = std::find(caps.PresentModes.begin(), caps.PresentModes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != caps.PresentModes.end();
 
 	presentMode = VK_PRESENT_MODE_FIFO_KHR;
 	if (vsync)
 	{
-		if (supportsFifoRelaxed)
-			presentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+		// Strict FIFO: FIFO_RELAXED is allowed to tear at missed vblanks, which
+		// shows up as a horizontal tear line on desktop compositors.
+		presentMode = VK_PRESENT_MODE_FIFO_KHR;
 	}
 	else
 	{

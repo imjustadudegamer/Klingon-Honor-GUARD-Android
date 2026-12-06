@@ -164,8 +164,14 @@ static int KhgRunPicker(char* Out, size_t OutSize)
 	if (getenv("KHG_SKIP_PICKER"))
 		return 0;
 
-	FILE* P = popen("zenity --file-selection --directory "
-		"--title='Select your Klingon Honor Guard installation' 2>/dev/null", "r");
+	FILE* P = popen(
+		"if command -v zenity >/dev/null 2>&1; then "
+		"  zenity --file-selection --directory "
+		"    --title='Select your Klingon Honor Guard installation' 2>/dev/null; "
+		"elif command -v kdialog >/dev/null 2>&1; then "
+		"  kdialog --getexistingdirectory \"$HOME\" "
+		"    --title 'Select your Klingon Honor Guard installation' 2>/dev/null; "
+		"fi", "r");
 	if (!P)
 		return 0;
 	char Buf[4096];
