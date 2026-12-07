@@ -64,13 +64,13 @@ struct FActorPriority
 -----------------------------------------------------------------------------*/
 struct FKHGAimAssistCfg
 {
-	UBOOL Loaded, Enabled, RequireFiring;
+	UBOOL Loaded, Enabled, RequireFiring, AssistInMagBoots;
 	FLOAT Rate;        // exponential approach rate (1/sec); higher = snappier
 	FLOAT MinDot;      // acquisition cone as cos(half-angle); 0.90 ~= 25.8 deg
 	FLOAT RangeSq;     // max target distance, squared (world units)
 	FLOAT MaxUUPerSec; // hard cap on pull speed, in UE rotation units/sec (65536 == 360 deg)
 };
-static FKHGAimAssistCfg GKHGAim = { 0, 0, 0, 0.f, 0.f, 0.f, 0.f };
+static FKHGAimAssistCfg GKHGAim = { 0, 0, 0, 0, 0.f, 0.f, 0.f, 0.f };
 
 static FLOAT KHGAimCfg( const char* Key, FLOAT Def )
 {
@@ -87,11 +87,12 @@ static void KHGApplyAimAssist( APlayerPawn* P, FLOAT DeltaSeconds )
 	{
 		GKHGAim.Enabled       = KHGAimCfg( "Enabled", 1.f ) != 0.f;
 		GKHGAim.RequireFiring = KHGAimCfg( "RequireFiring", 0.f ) != 0.f; // 0 = assist always (walking too)
-		GKHGAim.Rate       = KHGAimCfg( "Rate", 8.f );
-		GKHGAim.MinDot     = KHGAimCfg( "MinDot", 0.88f );
+		GKHGAim.AssistInMagBoots = KHGAimCfg( "AssistInMagBoots", 1.f ) != 0.f; // 1 = assist everywhere, including MagBootWalk
+		GKHGAim.Rate       = KHGAimCfg( "Rate", 10.f );
+		GKHGAim.MinDot     = KHGAimCfg( "MinDot", 0.70f ); // ~45 deg cone
 		FLOAT Range        = KHGAimCfg( "Range", 3500.f );
 		GKHGAim.RangeSq    = Range * Range;
-		GKHGAim.MaxUUPerSec= KHGAimCfg( "MaxDegPerSec", 80.f ) * ( 65536.f / 360.f );
+		GKHGAim.MaxUUPerSec= KHGAimCfg( "MaxDegPerSec", 100.f ) * ( 65536.f / 360.f );
 		GKHGAim.Loaded     = 1;
 	}
 
@@ -103,6 +104,10 @@ static void KHGApplyAimAssist( APlayerPawn* P, FLOAT DeltaSeconds )
 	if( P->GetLevel() && P->GetLevel()->GetLevelInfo()
 	&&  P->GetLevel()->GetLevelInfo()->NetMode != NM_Standalone ) return;
 	if( P->MyAutoAim >= 1.f )                        return; // menu "AUTO AIM" = off
+	// MagBootWalk moves by tracing 90 deg below ViewRotation; allow the assist there by
+	// default (user wants it everywhere). Set [KHG.AimAssist] AssistInMagBoots=0 to protect
+	// the boot trace at corners/ramps.
+	if( !GKHGAim.AssistInMagBoots && P->GetStateNameCpp() == FName("MagBootWalk") ) return;
 	if( GKHGAim.RequireFiring && !P->bFire && !P->bAltFire ) return; // (opt-in) only while firing/attacking
 	if( P->bShowMenu || P->Health <= 0 )             return;
 	if( !P->GetLevel() || !P->GetLevel()->GetLevelInfo() ) return;
@@ -117,6 +122,12 @@ static void KHGApplyAimAssist( APlayerPawn* P, FLOAT DeltaSeconds )
 	for( APawn* N = P->GetLevel()->GetLevelInfo()->PawnList; N; N = N->nextPawn )
 	{
 		if( N == P || N->Health <= 0 || !N->bProjTarget ) continue;
+		// Skip actual friendlies/followers, but allow ATTITUDE_Ignore NPCs: some
+		// scripted Ambushing/Guarding enemies sit at Ignore until damaged. Exclude
+		// only the SentryGunBase mount (Ignore, not the damageable turret top).
+		if( N->AttitudeToPlayer > ATTITUDE_Ignore ) continue;
+		if( N->AttitudeToPlayer == ATTITUDE_Ignore
+			&& appStricmp( N->GetClass()->GetName(), "SentryGunBase" ) == 0 ) continue;
 		FVector Aim = N->Location + FVector( 0.f, 0.f, 0.3f * N->CollisionHeight ); // chest; matches retail vert
 		FVector To  = Aim - EyeLoc;
 		FLOAT   Raw = FireDir | To;
@@ -381,14 +392,16 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 				PlayerPawn->bLook = 1;
 #endif
 			PlayerPawn->eventPlayerInput( DeltaSeconds );
-			PlayerPawn->eventPlayerTick( DeltaSeconds );
 #ifdef PLATFORM_ANDROID // UNREAL_ANDROID_AIM_ASSIST_V096
-			// [KHG] Soft two-axis aim magnetism, applied after UpdateRotation (in eventPlayerTick) has set the
-			// frame's ViewRotation and before the weapon actor fires later in this tick pass, so the shot follows
-			// the assisted aim. Gated on the in-menu AUTO AIM switch; assists all the time by default (walking
-			// too), or only while firing if [KHG.AimAssist] RequireFiring=1. See KHGApplyAimAssist.
+			// [KHG] Apply the magnetism BEFORE eventPlayerTick so this frame's view,
+			// PlayerMove trace and weapon fire all use the assisted rotation. The old
+			// after-PlayerTick call was too late for the first shot (weapon Fire runs
+			// inside PlayerTick), which made the assist feel weak/missed. Gated on the
+			// in-menu AUTO AIM switch; assists all the time by default, or only while
+			// firing if [KHG.AimAssist] RequireFiring=1. See KHGApplyAimAssist.
 			KHGApplyAimAssist( PlayerPawn, DeltaSeconds );
 #endif
+			PlayerPawn->eventPlayerTick( DeltaSeconds );
 			PlayerPawn->Player->ReadInput( 0.0 );
 		}
 
@@ -465,7 +478,12 @@ UBOOL AActor::Tick( FLOAT DeltaSeconds, ELevelTick TickType )
 			if( (Pawn->SightCounter < 0.0) && Pawn->IsProbing(NAME_EnemyNotVisible) )
 			{
 				Pawn->CheckEnemyVisible();
-				Pawn->SightCounter = 0.1;
+				// [KHG] Only throttle when there is an Enemy to check. Without this,
+				// a pawn with Enemy==NULL gets SightCounter reset to +0.1 here, and
+				// APawn::ShowSelf (which requires SightCounter<0) never calls
+				// SeePlayer, so enemies stare at the player forever.
+				if( Pawn->Enemy )
+					Pawn->SightCounter = 0.1;
 			}
 
 			if( Pawn->PainTime > 0.0 )
@@ -736,7 +754,7 @@ void ULevel::Tick( ELevelTick TickType, FLOAT DeltaSeconds )
 		NewlySpawned=NULL;
 		INT Updated=0;
 		for( INT iActor=iFirstDynamicActor; iActor<Num(); iActor++ )
-			if( Actors(iActor) )
+			if( Actors(iActor) && Actors(iActor)->IsValid() && !Actors(iActor)->bDeleteMe )
 				Updated += Actors(iActor)->Tick(DeltaSeconds,TickType);
 		while( NewlySpawned && Updated )
 		{
@@ -744,7 +762,7 @@ void ULevel::Tick( ELevelTick TickType, FLOAT DeltaSeconds )
 			NewlySpawned=NULL;
 			Updated=0;
 			for( ; Link; Link=Link->Next )
-				if( Link->Actor && !Link->Actor->bDeleteMe )   // [KHG] guard: a newly-spawned actor can be destroyed during the main tick pass; the main loop above already null-checks Actors(iActor)
+				if( Link->Actor && Link->Actor->IsValid() && !Link->Actor->bDeleteMe )   // [KHG] guard stale actors after save/load as well as destroyed newly-spawned actors
 					Updated += Link->Actor->Tick( DeltaSeconds, TickType );
 		}
 	}

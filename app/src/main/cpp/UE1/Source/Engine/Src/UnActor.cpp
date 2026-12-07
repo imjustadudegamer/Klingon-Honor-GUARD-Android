@@ -13,6 +13,21 @@
 	AActor object implementations.
 -----------------------------------------------------------------------------*/
 
+// [KHG] SentryGunBase is only a mount; its script TakeDamage has Top.Damage()
+// commented out. Forward the hit to the SentryGunTop pawn so shooting the large
+// base (and auto-aim locking the base) actually damages/kills the turret.
+void KhgSentryBaseDamage( AActor* Base, INT Damage, APawn* EventInstigator, FVector HitLocation, FVector Momentum, FName DamageType )
+{
+	if( !Base || Base->bDeleteMe || appStricmp(Base->GetClass()->GetName(),"SentryGunBase") != 0 )
+		return;
+	UObjectProperty* TopProp = FindField<UObjectProperty>( Base->GetClass(), "Top" );
+	if( !TopProp )
+		return;
+	APawn* Top = Cast<APawn>( *(AActor**)((BYTE*)Base + TopProp->Offset) );
+	if( Top && Top != Cast<APawn>(Base) && !Top->bDeleteMe && Top->Health > 0 )
+		Top->eventTakeDamage( Damage, EventInstigator, HitLocation, Momentum, DamageType );
+}
+
 IMPLEMENT_CLASS(AActor);
 IMPLEMENT_CLASS(AWeapon);
 IMPLEMENT_CLASS(ALevelInfo);

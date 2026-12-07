@@ -514,10 +514,14 @@ void UStruct::SerializeTaggedProperties( FArchive& Ar, BYTE* Data, UClass* Defau
 			if( !(It->PropertyFlags & (CPF_Transient | CPF_Intrinsic)) )
 			{
 				PropertyName = It->GetFName();
+				// [KHG] Force per-save Difficulty into new saves (retail leaves it
+				// globalconfig-only). Older saves lack the tag and keep the old
+				// fallback-to-config behaviour.
+				const UBOOL bForceTag = appStricmp(It->GetName(),"Difficulty")==0;
 				for( Index=0; Index<It->ArrayDim; Index++ )
 				{
 					INT Offset = It->Offset + Index*It->GetElementSize();
-					if( !It->Matches( Data, (Offset+It->GetElementSize()<=DefaultsCount) ? Defaults : NULL, Index) )
+					if( bForceTag || !It->Matches( Data, (Offset+It->GetElementSize()<=DefaultsCount) ? Defaults : NULL, Index) )
 					{
  						FPropertyTag Tag( Ar, *It, Index, Data + Offset );
 						Ar << Tag;

@@ -547,6 +547,9 @@ public:
 	// it may read the private Parent offset.)
 	static INT StaticHeaderReserve() { return (INT)( (BYTE*)&((UObject*)NULL)->Parent - (BYTE*)NULL ); }
 
+	// [KHG] Current script state name (for native/script interplay such as aim assist).
+	FName GetStateNameCpp() const;
+
 	// Constructors.
 	UObject();
 	UObject( EIntrinsicConstructor, UClass* InClass, FName InName, FName InPackageName );

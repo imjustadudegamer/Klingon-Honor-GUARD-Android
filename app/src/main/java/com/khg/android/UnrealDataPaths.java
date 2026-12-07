@@ -538,6 +538,92 @@ final class UnrealDataPaths {
         }
     }
 
+    // UNREAL_ANDROID_AUTOAIM_REPLACES_VERTICAL_V100: the port's two-axis auto-aim is now the only
+    // auto-aim. bAlwaysMouseLook=True disables the retail vertical-only AdjustAim path (and its
+    // Difficulty>2 gate), so there is no double/conflicting correction; MyAutoAim=0.93 turns the
+    // port assist on by default, and AssistInMagBoots=1 makes it active in every state. The menu
+    // switch still toggles MyAutoAim (0.93 on / 1 off). One-time for existing installs.
+    private static void oneTimeAutoAimReplacesVerticalV100(Context context, File systemDir) {
+        try {
+            if (context == null || systemDir == null) return;
+            android.content.SharedPreferences prefs = context.getSharedPreferences("khg_bootstrap", Context.MODE_PRIVATE);
+            final String KEY = "autoAimReplacesVerticalV100Done";
+            if (prefs.getBoolean(KEY, false)) return;
+            File ini = new File(systemDir, "Unreal.ini");
+            if (ini.isFile()) {
+                String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+                String updated = setIniValue(text, "Engine.PlayerPawn", "bAlwaysMouseLook", "True");
+                updated = setIniValue(updated, "Engine.PlayerPawn", "MyAutoAim", "0.930000");
+                updated = setIniValue(updated, "KHG.AimAssist", "Enabled", "1");
+                updated = setIniValue(updated, "KHG.AimAssist", "RequireFiring", "0");
+                updated = setIniValue(updated, "KHG.AimAssist", "AssistInMagBoots", "1");
+                if (!updated.equals(text)) {
+                    writeIniAtomic(ini, updated);
+                    Log.i(TAG_CONFIG, "One-time auto-aim replace-vertical (bAlwaysMouseLook=True, MyAutoAim=0.93, AssistInMagBoots=1): " + ini.getAbsolutePath());
+                }
+            }
+            prefs.edit().putBoolean(KEY, true).apply();
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "One-time auto-aim replace-vertical failed: " + t);
+        }
+    }
+
+    // UNREAL_ANDROID_AIM_TARGETING_V101: widen the aim-assist acquisition cone to
+    // ~41 deg (MinDot 0.75) and keep the port assist enabled everywhere. The old
+    // 0.88 (~28 deg) cone made enemies just off-crosshair look ignored. The native
+    // assist also skips friendlies/neutrals now; this only updates the feel knob.
+    private static void oneTimeAimTargetingV101(Context context, File systemDir) {
+        try {
+            if (context == null || systemDir == null) return;
+            android.content.SharedPreferences prefs = context.getSharedPreferences("khg_bootstrap", Context.MODE_PRIVATE);
+            final String KEY = "aimTargetingV101Done";
+            if (prefs.getBoolean(KEY, false)) return;
+            File ini = new File(systemDir, "Unreal.ini");
+            if (ini.isFile()) {
+                String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+                String updated = setIniValue(text, "KHG.AimAssist", "MinDot", "0.75");
+                updated = setIniValue(updated, "KHG.AimAssist", "Enabled", "1");
+                updated = setIniValue(updated, "KHG.AimAssist", "RequireFiring", "0");
+                updated = setIniValue(updated, "KHG.AimAssist", "AssistInMagBoots", "1");
+                if (!updated.equals(text)) {
+                    writeIniAtomic(ini, updated);
+                    Log.i(TAG_CONFIG, "One-time aim targeting (MinDot=0.75, assist everywhere): " + ini.getAbsolutePath());
+                }
+            }
+            prefs.edit().putBoolean(KEY, true).apply();
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "One-time aim targeting failed: " + t);
+        }
+    }
+
+    // UNREAL_ANDROID_AIM_STRENGTH_V102: slightly stronger, wider auto-aim for
+    // the touch/controller port (Rate 10, MinDot 0.70 ~45 deg, max 100 deg/s).
+    // Existing configs keep the old 8/0.75/80 values unless this one-time pass
+    // updates them.
+    private static void oneTimeAimStrengthV102(Context context, File systemDir) {
+        try {
+            if (context == null || systemDir == null) return;
+            android.content.SharedPreferences prefs = context.getSharedPreferences("khg_bootstrap", Context.MODE_PRIVATE);
+            final String KEY = "aimStrengthV102Done";
+            if (prefs.getBoolean(KEY, false)) return;
+            File ini = new File(systemDir, "Unreal.ini");
+            if (ini.isFile()) {
+                String text = new String(Files.readAllBytes(ini.toPath()), StandardCharsets.UTF_8);
+                String updated = setIniValue(text, "KHG.AimAssist", "Rate", "10.0");
+                updated = setIniValue(updated, "KHG.AimAssist", "MinDot", "0.70");
+                updated = setIniValue(updated, "KHG.AimAssist", "MaxDegPerSec", "100.0");
+                updated = setIniValue(updated, "KHG.AimAssist", "AssistInMagBoots", "1");
+                if (!updated.equals(text)) {
+                    writeIniAtomic(ini, updated);
+                    Log.i(TAG_CONFIG, "One-time aim strength (Rate=10, MinDot=0.70, MaxDegPerSec=100): " + ini.getAbsolutePath());
+                }
+            }
+            prefs.edit().putBoolean(KEY, true).apply();
+        } catch (Throwable t) {
+            Log.w(TAG_CONFIG, "One-time aim strength failed: " + t);
+        }
+    }
+
     private static byte[] readAllBytes(InputStream in) throws IOException {
         java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
         byte[] buf = new byte[16 * 1024];
@@ -627,6 +713,9 @@ final class UnrealDataPaths {
             removeObsoleteStrayInis(systemDir);
             oneTimeDifficultyResetV095(context, systemDir);
             oneTimeTouchLookFixV096(context, systemDir);
+            oneTimeAutoAimReplacesVerticalV100(context, systemDir);
+            oneTimeAimTargetingV101(context, systemDir);
+            oneTimeAimStrengthV102(context, systemDir);
             oneTimeHudModeFixV153(context, systemDir);
             oneTimeHudDefault2V154(context, systemDir);
             reconstructSaveSlots(root);

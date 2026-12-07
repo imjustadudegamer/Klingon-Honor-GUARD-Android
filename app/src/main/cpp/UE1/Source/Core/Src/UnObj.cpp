@@ -428,6 +428,16 @@ void UObject::Modify()
 }
 
 //
+// [KHG] Current script state name.
+//
+FName UObject::GetStateNameCpp() const
+{
+	guard(UObject::GetStateNameCpp);
+	return (MainFrame && MainFrame->StateNode) ? MainFrame->StateNode->GetFName() : NAME_None;
+	unguard;
+}
+
+//
 // UObject serializer.
 //
 void UObject::Serialize( FArchive& Ar )

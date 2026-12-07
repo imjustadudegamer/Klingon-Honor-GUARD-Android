@@ -1488,6 +1488,29 @@ void AActor::execTrace( FFrame& Stack, BYTE*& Result )
 		TraceFlags = TRACE_VisBlocking;
 
 	XLevel->SingleLineCheck( Hit, this, TraceEnd, TraceStart, TraceFlags, TraceExtent );
+	// [KHG] TRACE_VisBlocking includes Movers, but MagBootWalk.PlayerMove only
+	// accepts LevelInfo, so boots let go on pod elevators/doors. Report the level
+	// for that one call so the retail attach path still runs, and base the player
+	// to the mover so a moving lift carries them (otherwise the lift leaves
+	// without the player and the shuttle/ending trigger never fires).
+	if( !bTraceActors && Stack.Node && Stack.Node->GetParent()
+		&& appStricmp(Stack.Node->GetName(),"PlayerMove")==0
+		&& appStricmp(Stack.Node->GetParent()->GetName(),"MagBootWalk")==0 )
+	{
+		if( APawn* P = Cast<APawn>(this) )
+		{
+			if( Hit.Actor && Hit.Actor->IsA(AMover::StaticClass) )
+			{
+				if( P->Base != Hit.Actor )
+					P->SetBase( Hit.Actor );
+				Hit.Actor = XLevel->GetLevelInfo();
+			}
+			else if( P->Base && P->Base->IsA(AMover::StaticClass) )
+			{
+				P->SetBase( NULL );
+			}
+		}
+	}
 	*(AActor**)Result = Hit.Actor;
 	*HitLocation      = Hit.Location;
 	*HitNormal        = Hit.Normal;

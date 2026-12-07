@@ -1564,12 +1564,19 @@ void APawn::ShowSelf()
 	while ( Pawn )
 	{
 		APawn* FollowingPawn = Pawn->nextPawn;   // [KHG] cache before the events: eventSeePlayer/eventHearNoise can DestroyActor a PawnList pawn, freeing `Pawn`
-		if ( (Pawn != this) && (Pawn->SightCounter < 0.0) )
+		if ( (Pawn != this) && ((Pawn->SightCounter < 0.0) || Pawn->bStasis || Pawn->Enemy == NULL) )
 		{
 			//check visibility
 			int bSeePlayer = ( Pawn->IsProbing(NAME_SeePlayer) && Pawn->LineOfSightTo(this, 1) );
 			if ( bSeePlayer )
+			{
+				// Wake dormant AI that the player can actually see. Waiting.AnimEnd
+				// sets bStasis=true; without this the pawn can stare at the player
+				// forever because its SightCounter never reaches < 0.
+				if( Pawn->bStasis )
+					Pawn->bStasis = 0;
 				Pawn->eventSeePlayer(this);
+			}
 			//check hearing
 			if ( Pawn->IsProbing(NAME_HearNoise) )
 			{

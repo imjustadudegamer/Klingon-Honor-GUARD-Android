@@ -495,6 +495,9 @@ enum EPhysics
 
 enum ELevelTick : int;
 
+// [KHG] SentryGunBase mount damage forwarding (implemented in UnActor.cpp).
+void KhgSentryBaseDamage( class AActor* Base, INT Damage, class APawn* EventInstigator, FVector HitLocation, FVector Momentum, FName DamageType );
+
 class ENGINE_API AActor : public UObject
 {
 public:
@@ -775,6 +778,8 @@ public:
         Parms.Momentum=Momentum;
         Parms.DamageType=DamageType;
         ProcessEvent(FindFunctionChecked(ENGINE_TakeDamage),&Parms);
+        // [KHG] Forward damage from the SentryGunBase mount to its SentryGunTop.
+        KhgSentryBaseDamage( this, Damage, EventInstigator, HitLocation, Momentum, DamageType );
     }
     void eventKilledBy(class APawn* EventInstigator)
     {

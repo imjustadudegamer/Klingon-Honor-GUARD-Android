@@ -323,6 +323,77 @@ static void MatchViewportsToActors( UClient* Client, ULevel* Level, const FURL& 
 }
 
 //
+// [KHG] M08 shuttle door. Mover22 uses the Mover default
+// ME_ReturnWhenEncroach. Mover.EncroachingOn() calls MakeGroupReturn() when any
+// pawn is inside the rotating brush, so the door returns/closes; Trigger25 is
+// bTriggerOnceOnly and spent, so there is no way to reopen it. The ending/pod
+// lifts already use ME_IgnoreWhenEncroach. Make the shuttle door ignore
+// encroachment too, so it finishes opening and stays open.
+//
+static void KhgShuttleDoorEncroachFix( ULevel* Level )
+{
+	static ULevel* LastLevel = NULL;
+	if( !Level || Level == LastLevel )
+		return;
+	LastLevel = Level;
+	for( INT i=0; i<Level->Num(); i++ )
+	{
+		AMover* M = Cast<AMover>( Level->Actors(i) );
+		if( M && M->Tag == FName("shuttledoor") )
+		{
+			M->MoverEncroachType = ME_IgnoreWhenEncroach;
+		}
+	}
+}
+
+//
+// [KHG] SentryGunBase is a Pawn with bBlockActors=false and a tiny
+// SentryGunTop (radius 9/height 12), which makes the large visible mount
+// non-solid and the damageable top hard to hit. Make the mount a solid,
+// damage-forwarding target and enlarge the top a little. This is a targeted
+// hitbox fix; it does not change turret health.
+//
+static void KhgSentryHitboxFix( ULevel* Level )
+{
+	static ULevel* LastLevel = NULL;
+	if( !Level || Level == LastLevel )
+		return;
+	LastLevel = Level;
+	for( INT i=0; i<Level->Num(); i++ )
+	{
+		APawn* P = Cast<APawn>( Level->Actors(i) );
+		if( !P || P->bDeleteMe )
+			continue;
+		const char* CN = P->GetClass()->GetName();
+		// Do NOT enlarge/solidify the base: its collision surrounds the top and
+		// blocks the turret's own projectiles (the "bullets can't fire" bug).
+		// Enlarge only the damageable top; the base stays the original mount.
+		if( appStricmp(CN,"SentryGunBase")==0 )
+		{
+			UObjectProperty* TopProp = FindField<UObjectProperty>( P->GetClass(), "Top" );
+			if( TopProp )
+			{
+				APawn* Top = Cast<APawn>( *(AActor**)((BYTE*)P + TopProp->Offset) );
+				if( Top )
+				{
+					Top->SetCollision( 1, 1, 1 );
+					Top->bProjTarget = 1;
+					Top->CollisionRadius = 18.f;
+					Top->CollisionHeight = 24.f;
+				}
+			}
+		}
+		else if( appStricmp(CN,"SentryGunTop")==0 )
+		{
+			P->SetCollision( 1, 1, 1 );
+			P->bProjTarget = 1;
+			P->CollisionRadius = 18.f;
+			P->CollisionHeight = 24.f;
+		}
+	}
+}
+
+//
 // Browse to a specified URL, relative to the current one.
 //
 UBOOL UGameEngine::Browse( FURL URL, char* Error256 )
@@ -443,6 +514,61 @@ UBOOL UGameEngine::Browse( FURL URL, char* Error256 )
 //
 // Load a map.
 //
+// [KHG] Savegames restore script state/orders but skip BeginPlay/state BeginState,
+// so AI can load with a stale Enemy/OldEnemy/Target, bStasis=true and a positive
+// SightCounter. Heal every loaded level: clear dead references, wake stasis and
+// let the normal SeePlayer/CheckEnemyVisible pass run. (Same idea as the EF2 port.)
+static void KhgAiHealOnLoad( ULevel* Level )
+{
+	if( !Level || !Level->GetLevelInfo() )
+		return;
+	ALevelInfo* Info = Level->GetLevelInfo();
+	// [KHG] The serialized PawnList can be incomplete after a save load: map
+	// pawns whose AddPawn ran at level init are missing, so ShowSelf/aim-assist
+	// (both walk PawnList) never see them. Rebuild from the actor table every load.
+	Info->PawnList = NULL;
+	INT PawnCount = 0;
+	for( INT i=0; i<Level->Num(); i++ )
+	{
+		APawn* P = Cast<APawn>( Level->Actors(i) );
+		if( P && !P->bDeleteMe )
+		{
+			P->nextPawn = Info->PawnList;
+			Info->PawnList = P;
+			PawnCount++;
+		}
+	}
+	INT Healed = 0;
+	for( APawn* P=Info->PawnList; P; P=P->nextPawn )
+	{
+		if( !P || P->bDeleteMe )
+			continue;
+		if( P->Enemy && (!P->Enemy->IsValid() || P->Enemy->bDeleteMe || P->Enemy->Health <= 0) )
+			P->Enemy = NULL;
+		if( P->Target && (!P->Target->IsValid() || P->Target->bDeleteMe) )
+			P->Target = NULL;
+		if( P->Base && (!P->Base->IsValid() || P->Base->bDeleteMe) )
+			P->SetBase( NULL );
+		for( INT i=0; i<4; i++ )
+			if( P->Touching[i] && (!P->Touching[i]->IsValid() || P->Touching[i]->bDeleteMe) )
+				P->Touching[i] = NULL;
+		if( !P->bIsPlayer )
+		{
+			UObjectProperty* OldProp = FindField<UObjectProperty>( P->GetClass(), "OldEnemy" );
+			if( OldProp )
+			{
+				AActor** OldPtr = (AActor**)((BYTE*)P + OldProp->Offset);
+				if( *OldPtr && (!(*OldPtr)->IsValid() || (*OldPtr)->bDeleteMe) )
+					*OldPtr = NULL;
+			}
+			P->bStasis = 0;
+			P->SightCounter = -1.f;
+			Healed++;
+		}
+	}
+
+}
+
 ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, char* Error256 )
 {
 	guard(UGameEngine::LoadMap);
@@ -819,8 +945,31 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, char* Err
 	guard(ClientInit);
 	if( Client )
 	{
+		// [KHG] Load: GameInfo.Login resets ViewRotation to body Rotation (pitch 0),
+		// which breaks MagBootWalk's surface trace. Catch the saved pawn's view first.
+		FRotator SavedViewRotation;
+		UBOOL bRestoreSavedView = 0;
+		if( URL.HasOption("load") )
+		{
+			ULevel* PawnLevel = GLevel->IsServer() ? GLevel : GEntry;
+			for( INT i=0; i<PawnLevel->Num(); i++ )
+			{
+				APlayerPawn* SavedPawn = Cast<APlayerPawn>(PawnLevel->Actors(i));
+				if( SavedPawn && SavedPawn->Player==NULL )
+				{
+					SavedViewRotation = SavedPawn->ViewRotation;
+					bRestoreSavedView = 1;
+					break;
+				}
+			}
+		}
+
 		// Match Viewports to actors.
 		MatchViewportsToActors( Client, GLevel->IsServer() ? GLevel : GEntry, URL );
+
+		// [KHG] Heal savegame AI state/stasis/stale refs on every load.
+		if( URL.HasOption("load") )
+			KhgAiHealOnLoad( GLevel->IsServer() ? GLevel : GEntry );
 
 		// Reset input.
 		for( INT i=0; i<Client->Viewports.Num(); i++ )
@@ -832,6 +981,21 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, char* Err
 		// Set up audio.
 		if( Audio && Client->Viewports.Num()>0 )
 			Audio->SetViewport( Client->Viewports(0) );
+
+		// [KHG] Restore saved view. Also re-run ZoneChange on load: bBegunPlay skips
+		// the BeginPlay SetActorZone pass, so MagBoots never auto-activate in zero-G.
+		if( Client->Viewports.Num() )
+		{
+			APlayerPawn* P = Client->Viewports(0)->Actor;
+			if( P )
+			{
+				if( bRestoreSavedView )
+					P->ViewRotation = SavedViewRotation;
+				AZoneInfo* Zone = P->Region.Zone;
+				if( Zone && (Abs(Zone->ZoneGravity.Z) <= 100.0f || Zone->bGravityZone) )
+					P->eventZoneChange( Zone );
+			}
+		}
 	}
 	unguard;
 
@@ -1224,6 +1388,9 @@ void UGameEngine::Tick( FLOAT DeltaSeconds )
 	for( INT i=0; i<NetAimPawns.Num(); i++ )
 		if( NetAimPawns(i) && NetAimPawns(i)->IsValid() )
 			NetAimPawns(i)->MyAutoAim = NetAimSaved(i);
+
+	KhgShuttleDoorEncroachFix( GLevel );
+	KhgSentryHitboxFix( GLevel );
 	uunclock(GameCycles);
 	unguard;
 
