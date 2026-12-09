@@ -8,6 +8,12 @@
 
 #include "EnginePrivate.h"
 
+// 1 = publish per-model occlusion capability bits and skip only work the model
+// proves cannot apply. 0 = the original unconditional checks.
+#ifndef KHG_CAP_CULLS
+#define KHG_CAP_CULLS 1
+#endif
+
 /*-----------------------------------------------------------------------------
 	UDatabase.
 -----------------------------------------------------------------------------*/
@@ -324,8 +330,76 @@ void UModel::Serialize( FArchive& Ar )
 		Ar << RootOutside << Linked;
 	}
 
+	// A loaded or reloaded model must rescan; the bits are a pure function of
+	// the BSP and are never serialized.
+	KhgCaps = 0;
+
 	unguard;
 }
+//
+// Scan the loaded BSP once and publish what the renderer is allowed to skip.
+// Every bit is a property of the serialized data, never of a transient actor:
+//   single zone       - Nodes->NumZones <= 1, so zone masks cannot reject
+//   no portals        - no surface carries PF_Portal
+//   no fog zones      - no zone actor has bFogZone
+//   no render bounds  - no node names a render bound, so BoundVisible is moot
+//   no sky zones      - no zone names a SkyZone, so the sky portal test is moot
+//
+DWORD UModel::GetKhgCaps()
+{
+	guard(UModel::GetKhgCaps);
+#if KHG_CAP_CULLS
+	if( KhgCaps & KHG_CAP_VALID )
+		return KhgCaps;
+	if( !Nodes || !Surfs )
+		return 0;
+
+	DWORD Caps = KHG_CAP_VALID;
+	if( Nodes->NumZones <= 1 )
+		Caps |= KHG_CAP_SINGLE_ZONE;
+
+	UBOOL NoPortals = 1;
+	INT NumSurfs = Surfs->Num();
+	for( INT i=0; i<NumSurfs; i++ )
+		if( Surfs->Element(i).PolyFlags & PF_Portal )
+		{
+			NoPortals = 0;
+			break;
+		}
+	if( NoPortals )
+		Caps |= KHG_CAP_NO_PORTALS;
+
+	UBOOL NoFog = 1, NoSky = 1;
+	for( INT i=0; i<Nodes->NumZones; i++ )
+	{
+		AZoneInfo* Zone = Nodes->Zones[i].ZoneActor;
+		if( Zone && Zone->bFogZone )
+			NoFog = 0;
+		if( Zone && Zone->SkyZone )
+			NoSky = 0;
+	}
+	if( NoFog ) Caps |= KHG_CAP_NO_FOG_ZONES;
+	if( NoSky ) Caps |= KHG_CAP_NO_SKY_ZONES;
+
+	UBOOL NoBounds = 1;
+	INT NumNodes = Nodes->Num();
+	for( INT i=0; i<NumNodes; i++ )
+		if( Nodes->Element(i).iRenderBound != INDEX_NONE )
+		{
+			NoBounds = 0;
+			break;
+		}
+	if( NoBounds )
+		Caps |= KHG_CAP_NO_RENDER_BOUNDS;
+
+	KhgCaps = Caps;
+	return KhgCaps;
+#else
+	return 0;
+#endif
+	unguard;
+}
+
 void UModel::Export( FOutputDevice& Out, const char* FileType, int Indent )
 {
 	guard(UModel::Export);
@@ -367,6 +441,7 @@ void UModel::Modify()
 void UModel::AllocDatabases( UBOOL AllocPolys )
 {
 	guard(UModel::AllocDatabases);
+	KhgCaps = 0;   // geometry changed; rescan capabilities
 
 	// Allocate all objects for model.
 	Nodes   = new( GetParent(), NAME_None, RF_Transactional )UBspNodes;
@@ -427,6 +502,7 @@ void UModel::BuildBound()
 void UModel::Transform( ABrush* Owner )
 {
 	guard(UModel::Transform);
+	KhgCaps = 0;   // geometry changed; rescan capabilities
 	check(Owner);
 
 	Polys->ModifyAllItems();
@@ -459,6 +535,7 @@ UBOOL UModel::PotentiallyVisible( INT iLeaf1, INT iLeaf2 )
 void UModel::EmptyModel( int EmptySurfInfo, int EmptyPolys )
 {
 	guard(UModel::Empty);
+	KhgCaps = 0;   // geometry changed; rescan capabilities
 
 	// Init subobjects.
 	if( Nodes )
@@ -502,6 +579,7 @@ void UModel::EmptyModel( int EmptySurfInfo, int EmptyPolys )
 void UModel::ShrinkModel()
 {
 	guard(UModel::ShrinkModel);
+	KhgCaps = 0;   // geometry changed; rescan capabilities
 
 	if( Vectors   ) Vectors  ->Shrink();
 	if( Points    ) Points   ->Shrink();

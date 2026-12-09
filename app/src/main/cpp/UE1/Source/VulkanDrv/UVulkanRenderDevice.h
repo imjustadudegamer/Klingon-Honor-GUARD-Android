@@ -78,6 +78,8 @@ class DLL_EXPORT UVulkanRenderDevice : public URenderDevice
 	BYTE     HdrScale;
 	BITFIELD Bloom;
 	BYTE     BloomAmount;
+	BITFIELD FXAA;                // [KHG] FXAA final pass, default on; FXAA=False for 1:1
+	INT      FXAAQuality;         // 0 low, 1 default, 2 high
 	FLOAT    LODBias;
 	BYTE     AntialiasMode;
 	BYTE     GammaMode;
@@ -103,6 +105,8 @@ class DLL_EXPORT UVulkanRenderDevice : public URenderDevice
 	static void  ComputeBlurSamples( int sampleCount, float blurAmount, float* sampleWeights );
 	void  DrawPresentTexture( int width, int height );
 	PresentPushConstants GetPresentPushConstants();
+	void RunFXAAPass();
+	UBOOL FXAAActive = 0;
 
 	struct
 	{

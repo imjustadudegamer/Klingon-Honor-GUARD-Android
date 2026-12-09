@@ -66,7 +66,11 @@ void UEngine::Init()
 
 	// Subsystems.
 	FURL::Init();
-	GCache.Init( 1024 * 1024 * Clamp(CacheSizeMegs,1,1024), 4096 );
+	// [KHG perf] Cap the mobile cache budget: the retail ini requests 50 MB,
+	// whose untouched tail only adds first-touch faults/RSS. 32 MB keeps the
+	// same item retention policy; override at compile time with
+	// -DKHG_CACHE_SIZE_MEGS=50 for the old byte budget.
+	GCache.Init( 1024 * 1024 * Clamp( Min(CacheSizeMegs, KHG_CACHE_SIZE_MEGS), 1, 1024 ), 4096 );
 
 	// Objects.
 	Cylinder = new UPrimitive;
@@ -147,7 +151,16 @@ void UEngine::Flush()
 INT UEngine::GetMaxTickRate()
 {
 	guard(UEngine::GetMaxTickRate);
+#if defined(__ANDROID__) || defined(PLATFORM_ANDROID)
+	// FIFO/FIFO_RELAXED already paces at the display refresh: do not add a
+	// second appSleep. Only cap when the swapchain is IMMEDIATE/MAILBOX (or
+	// before the first present has reported its mode).
+	if( KhgPresentUsesFIFO() )
+		return 0;
+	return KHG_FRAME_CAP_FPS;
+#else
 	return 0;
+#endif
 	unguard;
 }
 

@@ -238,6 +238,13 @@ void UNSDLClient::Poll()
 void UNSDLClient::Tick()
 {
 	guard(UNSDLClient::Tick);
+	// [KHG] No blanket tail wait here (KHG_OVERLAP_TAIL). Input dispatch touches
+	// queue state only, never the swapchain or RenDev, and every producer call
+	// that does touch them (UpdateWindow, MakeCurrent, SetClientSize,
+	// OpenWindow, Flush, screenshots, LoadMap) plus every path that destroys a
+	// viewport still takes KhgRenderTailWait itself. The blanket wait here cost a
+	// second futex pair per frame and serialised simulation against the present
+	// tail, which is exactly the overlap KHG_OVERLAP_TAIL exists to keep.
 
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	if( Controller && !SDL_GameControllerGetAttached( Controller ) )
@@ -261,7 +268,9 @@ void UNSDLClient::Tick()
 		UNSDLViewport* Viewport = CastChecked<UNSDLViewport>(Viewports(i));
 		if( !Viewport->GetWindow() )
 		{
-			// Window was closed via close button.
+			// Window was closed via close button. The deferred present tail holds
+			// this viewport pointer, so finish it before the delete.
+			KhgRenderTailWait();
 			delete Viewport;
 			return;
 		}
@@ -272,9 +281,15 @@ void UNSDLClient::Tick()
 		{
 			BestViewport = Viewport;
 		}
-		// Tick input for this viewport and see if it wants to die.
-		if( Viewport->TickInput() )
+		// Tick input for this viewport and see if it wants to die. Counted as a
+		// wait site: the SDL/device pump and event dispatch are a poll, so the
+		// census should show one entry per frame with no switch and no duration.
+		const UBOOL bViewportDying = Viewport->TickInput();
+		if( bViewportDying )
 		{
+			// Same ownership rule as above: the tail may still be running on this
+			// viewport, so it must be finished before the viewport dies.
+			KhgRenderTailWait();
 			delete Viewport;
 			return;
 		}

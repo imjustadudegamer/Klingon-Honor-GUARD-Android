@@ -20,13 +20,13 @@ CORE_API FGlobalPlatform* GSystem=NULL;
 CORE_API FTransactionTracker* GUndo=NULL;
 CORE_API FOutputDevice* GLogHook=NULL;
 CORE_API FExec* GExecHook=NULL;
-CORE_API UProperty* GProperty;
-CORE_API DWORD* GBoolAddr;
+CORE_API thread_local UProperty* GProperty;
+CORE_API thread_local DWORD* GBoolAddr;
 CORE_API DOUBLE GSecondsPerCycle=1.0;
 CORE_API SQWORD GTicks=1;
 CORE_API char GErrorHist[4096]="";
 CORE_API char GComputerName[32]="";
-CORE_API INT GScriptCycles;
+CORE_API thread_local INT GScriptCycles;
 CORE_API DWORD GPageSize=4096;
 CORE_API DWORD GProcessorCount=1;
 CORE_API DWORD GPhysicalMemory=16384*1024;
@@ -40,7 +40,7 @@ CORE_API UBOOL GIsSlowTask=0;
 CORE_API UBOOL GIsGuarded=0;
 CORE_API UBOOL GIsRequestingExit=0;
 CORE_API UBOOL GIsStrict=0;
-CORE_API UBOOL GScriptEntryTag=0;
+CORE_API thread_local UBOOL GScriptEntryTag=0;
 CORE_API UBOOL GNoAutoReplace=0;
 
 // System identification.

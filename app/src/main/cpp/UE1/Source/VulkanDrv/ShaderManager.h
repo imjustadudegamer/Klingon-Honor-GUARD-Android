@@ -38,6 +38,14 @@ struct BloomPushConstants
 	float SampleWeights[8];
 };
 
+struct FXAAPushConstants
+{
+	float TexelSizeX;
+	float TexelSizeY;
+	float Subpix;
+	float EdgeThreshold;
+};
+
 class ShaderManager
 {
 public:
@@ -55,6 +63,7 @@ public:
 	{
 		std::unique_ptr<VulkanShader> VertexShader;
 		std::unique_ptr<VulkanShader> FragmentPresentShader[16];
+		std::unique_ptr<VulkanShader> FXAA;
 	} Postprocess;
 
 	struct

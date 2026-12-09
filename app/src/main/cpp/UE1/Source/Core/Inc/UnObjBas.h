@@ -590,6 +590,12 @@ public:
 	const char* GetFullName( char* Str=NULL ) const;
 	const char* GetPathName( UObject* StopParent=NULL, char* Str=NULL ) const;
 	UBOOL IsValid();
+	// Fast validity check with no logging: same test as IsValid()'s success
+	// path. Hot loops use this; the slow path logs why a reference is stale.
+	inline UBOOL IsValidFast() const
+	{
+		return GObj.GetIndexedObjectFast( GetIndex() ) == this;
+	}
 	void ConditionalDestroy();
 	void ConditionalPostLoad();
 	void ConditionalShutdownAfterError();

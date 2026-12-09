@@ -1027,6 +1027,28 @@ AUTOREGISTER_INTRINSIC( AActor, EPOLL_FinishInterpolation, execPollFinishInterpo
 // Animation functions //
 /////////////////////////
 
+// [KHG] Retail data (m10.unr) names a ButtonwallAX sequence that is absent
+// from PawnAndorianGrunt in Klingons.u. Keep the engine's normal missing-anim
+// fallback, but suppress the per-tick duplicate warning for the same
+// mesh/sequence pair. This is a data-validation/log fix, not an animation
+// substitution.
+static UBOOL KhgShouldWarnMissingAnim( UMesh* Mesh, const FName& SequenceName )
+{
+	static FName LastMesh[4];
+	static FName LastSequence[4];
+	static INT   NextSlot = 0;
+	const FName MeshName = Mesh ? Mesh->GetFName() : FName(NAME_None);
+	for( INT i=0; i<4; i++ )
+	{
+		if( LastMesh[i] == MeshName && LastSequence[i] == SequenceName )
+			return 0;
+	}
+	LastMesh[NextSlot] = MeshName;
+	LastSequence[NextSlot] = SequenceName;
+	NextSlot = (NextSlot + 1) & 3;
+	return 1;
+}
+
 void AActor::execPlayAnim( FFrame& Stack, BYTE*& Result )
 {
 	guardSlow(AActor::execPlayAnim);
@@ -1100,7 +1122,7 @@ void AActor::execPlayAnim( FFrame& Stack, BYTE*& Result )
 			OldAnimRate = AnimRate;
 			//debugf("%s PlayAnim %f %f %f %f", GetName(), SimAnim.X, SimAnim.Y, SimAnim.Z, SimAnim.W);
 		}
-		else Stack.ScriptWarn( 0, "PlayAnim: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
+		else if( KhgShouldWarnMissingAnim( Mesh, SequenceName ) ) Stack.ScriptWarn( 0, "PlayAnim: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
 	} else Stack.ScriptWarn( 0, "PlayAnim: No mesh" );
 	unguardexecSlow;
 }
@@ -1183,7 +1205,7 @@ void AActor::execLoopAnim( FFrame& Stack, BYTE*& Result )
 			SimAnim.W = -10000 * AnimLast;
 			//debugf("%s LoopAnim %f %f %f %f", GetName(), SimAnim.X, SimAnim.Y, SimAnim.Z, SimAnim.W);
 		}
-		else Stack.ScriptWarn( 0, "LoopAnim: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
+		else if( KhgShouldWarnMissingAnim( Mesh, SequenceName ) ) Stack.ScriptWarn( 0, "LoopAnim: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
 	} else Stack.ScriptWarn( 0, "LoopAnim: No mesh" );
 	unguardexecSlow;
 }
@@ -1227,7 +1249,7 @@ void AActor::execTweenAnim( FFrame& Stack, BYTE*& Result )
 			SimAnim.W = 10000 * AnimLast;
 			//debugf("%s TweenAnim %f %f %f %f", GetName(), SimAnim.X, SimAnim.Y, SimAnim.Z, SimAnim.W);
 		}
-		else Stack.ScriptWarn( 0, "TweenAnim: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
+		else if( KhgShouldWarnMissingAnim( Mesh, SequenceName ) ) Stack.ScriptWarn( 0, "TweenAnim: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
 	} else Stack.ScriptWarn( 0, "TweenAnim: No mesh" );
 	unguardexecSlow;
 }
@@ -1261,7 +1283,7 @@ void AActor::execGetAnimGroup( FFrame& Stack, BYTE*& Result )
 		{
 			*(FName*)Result = Seq->Group;
 		}
-		else Stack.ScriptWarn( 0, "GetAnimGroup: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
+		else if( KhgShouldWarnMissingAnim( Mesh, SequenceName ) ) Stack.ScriptWarn( 0, "GetAnimGroup: Sequence '%s' not found in Mesh '%s'", *SequenceName, Mesh->GetName() );
 	} else Stack.ScriptWarn( 0, "GetAnimGroup: No mesh" );
 
 	unguardexecSlow;

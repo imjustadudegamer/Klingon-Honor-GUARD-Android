@@ -358,7 +358,19 @@ public:
 	VkRenderPassBeginInfo renderPassInfo = {};
 
 private:
-	std::vector<VkClearValue> clearValues;
+	// The frame path uses at most two clear values (colour + depth); inline
+	// storage removes a per-render-pass vector allocation.
+	VkClearValue clearValues[4];
+	int clearCount = 0;
+	RenderPassBegin& AddClearValue(const VkClearValue& value)
+	{
+		if (clearCount >= (int)(sizeof(clearValues)/sizeof(clearValues[0])))
+			VulkanError("Too many render-pass clear values");
+		clearValues[clearCount++] = value;
+		renderPassInfo.clearValueCount = (uint32_t)clearCount;
+		renderPassInfo.pClearValues = clearValues;
+		return *this;
+	}
 };
 
 class VulkanCommandBuffer
@@ -581,33 +593,21 @@ inline RenderPassBegin& RenderPassBegin::AddClearColor(float r, float g, float b
 {
 	VkClearValue clearValue = { };
 	clearValue.color = { r, g, b, a };
-	clearValues.push_back(clearValue);
-
-	renderPassInfo.clearValueCount = (uint32_t)clearValues.size();
-	renderPassInfo.pClearValues = clearValues.data();
-	return *this;
+	return AddClearValue(clearValue);
 }
 
 inline RenderPassBegin& RenderPassBegin::AddClearDepth(float value)
 {
 	VkClearValue clearValue = { };
 	clearValue.depthStencil.depth = value;
-	clearValues.push_back(clearValue);
-
-	renderPassInfo.clearValueCount = (uint32_t)clearValues.size();
-	renderPassInfo.pClearValues = clearValues.data();
-	return *this;
+	return AddClearValue(clearValue);
 }
 
 inline RenderPassBegin& RenderPassBegin::AddClearStencil(int value)
 {
 	VkClearValue clearValue = { };
 	clearValue.depthStencil.stencil = value;
-	clearValues.push_back(clearValue);
-
-	renderPassInfo.clearValueCount = (uint32_t)clearValues.size();
-	renderPassInfo.pClearValues = clearValues.data();
-	return *this;
+	return AddClearValue(clearValue);
 }
 
 inline RenderPassBegin& RenderPassBegin::AddClearDepthStencil(float depthValue, int stencilValue)
@@ -615,11 +615,7 @@ inline RenderPassBegin& RenderPassBegin::AddClearDepthStencil(float depthValue, 
 	VkClearValue clearValue = { };
 	clearValue.depthStencil.depth = depthValue;
 	clearValue.depthStencil.stencil = stencilValue;
-	clearValues.push_back(clearValue);
-
-	renderPassInfo.clearValueCount = (uint32_t)clearValues.size();
-	renderPassInfo.pClearValues = clearValues.data();
-	return *this;
+	return AddClearValue(clearValue);
 }
 
 inline void RenderPassBegin::Execute(VulkanCommandBuffer* cmdbuffer, VkSubpassContents contents)

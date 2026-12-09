@@ -243,6 +243,15 @@ CORE_API DWORD appCycles();
 extern CORE_API DOUBLE GSecondsPerCycle;
 CORE_API DOUBLE appSeconds();
 
+// One monotonic sample per rendered frame. appUpdateFrameClock() is called once
+// at the top of UGameEngine::Draw; the frame accessors then return that sample
+// to code whose value is only meaningful for the current frame. They fall back
+// to a live appSeconds()/appCycles() read when no sample exists or when the
+// build gate KHG_FRAME_CLOCK_CACHE=0 is used for A/B validation only.
+CORE_API void   appUpdateFrameClock();
+CORE_API DOUBLE appFrameSeconds();
+CORE_API DWORD  appFrameCycles();
+
 //
 // Sleep for seconds.
 //

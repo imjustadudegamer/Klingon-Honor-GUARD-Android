@@ -34,4 +34,16 @@ private:
 
 	UVulkanRenderDevice* renderer = nullptr;
 	std::unordered_map<QWORD, std::unique_ptr<CachedTexture>> TextureCache[2];
+
+	// Direct-mapped front cache over the hash: a repeated surface texture hits
+	// this slot instead of an unordered_map probe. It only caches the owning
+	// map's stable CachedTexture pointer; the map remains the owner and is
+	// cleared together with these slots.
+	enum { DirectCacheSize = 2048 };
+	struct FDirectEntry
+	{
+		QWORD			Id = 0;
+		CachedTexture*	Tex = nullptr;
+	};
+	FDirectEntry Direct[2][DirectCacheSize];
 };

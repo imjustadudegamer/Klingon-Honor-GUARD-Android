@@ -37,6 +37,10 @@ class ENGINE_API UAudioSubsystem : public USubsystem
 	virtual UBOOL PlaySound( AActor* Actor, INT Id, USound* Sound, FVector Location, FLOAT Volume, FLOAT Radius, FLOAT Pitch )=0;
 	virtual void NoteDestroy( AActor* Actor )=0;
 	virtual UBOOL GetLowQualitySetting()=0;
+	// Make this subsystem's device/context usable on the calling thread (the
+	// render thread executes the render-phase audio listener update). Base is
+	// a no-op; OpenAL makes its ALC context current for the thread.
+	virtual void MakeRenderThreadCurrent() {}
 };
 
 /*-----------------------------------------------------------------------------

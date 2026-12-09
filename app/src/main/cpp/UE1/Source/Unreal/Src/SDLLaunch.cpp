@@ -9,6 +9,8 @@
 #endif
 
 #include "Engine.h"
+#include "UnJobs.h"
+#include <atomic>
 #if KHG_TARGET_LINUX
 #include "KhgLinuxMain.h"
 #include "KhgPaths.h"
@@ -3290,13 +3292,24 @@ static void UE1AndroidPlayIntroFMVOnce( UEngine* Engine )
 	UViewport* Viewport = Engine->Client->Viewports(0);
 	if( !Viewport )
 		return;
+#if KHG_OVERLAP_TAIL
+	// The splash loop leaves the render thread owning a deferred present tail.
+	// Direct Lock/Unlock here must wait for that tail to finish before touching
+	// the swapchain; otherwise two SubmitCommands paths race on the same images.
+	KhgRenderTailWait();
+#endif
 	// Black out first (via both UE1FMVBlackout and the render device, since the former's SDL_GL swap is a no-op under Vulkan) so the lingering 3D frame isn't shown while avformat opens the large intro file; playavi no-ops if the file is absent, so no existence check is needed.
 	UE1FMVBlackout();
 	if( Viewport->RenDev )
 	{
 		for( INT i = 0; i < 2; ++i )   // both swapchain images
+		{
+#if KHG_OVERLAP_TAIL
+			KhgRenderTailWait();
+#endif
 			if( Viewport->Lock( FPlane(0.5,0.5,0.5,0), FPlane(0,0,0,0), FPlane(0,0,0,0), 1 /*LOCKR_ClearScreen*/, NULL, NULL ) )
 				Viewport->Unlock( 1 );
+		}
 	}
 	debugf( NAME_Log, "[KHG] intro FMV: playing INTRO.AVI before main menu" );
 	Viewport->Exec( "playavi intro.avi N None N None N None N None N" );
@@ -3338,7 +3351,7 @@ static void UE1AndroidShowMicroProseSplashOnce( UEngine* Engine )
 	{
 		while( UE1FMVAdvance() )
 		{
-			Engine->Draw( Viewport );
+			KhgRenderFrame( Engine, Viewport );
 			SDL_Delay( 2 );
 		}
 		UE1FMVClose();
@@ -3394,6 +3407,36 @@ static void AndroidProcessMainThreadRequests( UEngine* Engine )
 }
 #endif
 
+static void KhgCapPause()
+{
+#if defined(__aarch64__) || defined(__arm__)
+	__asm__ __volatile__( "yield" ::: "memory" );
+#else
+	std::atomic_signal_fence( std::memory_order_seq_cst );
+#endif
+}
+
+// [KHG] Frame-budget wait decision. The budget governs the WHOLE period, so the
+// remainder is (budget - work already spent since the deadline anchor). A
+// whole-millisecond sleep would leave the spin tail at margin plus up to 999us
+// of truncation; KhgSleepUntilUsec takes the exact remainder to an absolute
+// deadline instead.
+static INT KhgCapWaitDecision( INT BudgetUsec, INT SpentUsec, INT MarginUsec )
+{
+	if( BudgetUsec <= 0 )
+		return 0;
+	if( SpentUsec < 0 )
+		SpentUsec = 0;
+	INT Remain = BudgetUsec - SpentUsec;
+	if( Remain <= 0 )
+		return 0;
+	if( MarginUsec < 0 )
+		MarginUsec = 0;
+	if( Remain <= MarginUsec )
+		return 0;         // the tail already fits in the spin margin
+	return Remain - MarginUsec;
+}
+
 //
 // Unreal's main message loop.  All windows in Unreal receive messages
 // somewhere below this function on the stack.
@@ -3410,7 +3453,23 @@ void MainLoop( UEngine* Engine )
 	UE1AndroidPlayIntroFMVOnce( Engine );   // [KHG] intro FMV before the menu (UNREAL_ANDROID_INTRO_FMV_V1)
 	UE1AndroidShowMicroProseSplashOnce( Engine );   // [KHG] MicroProse splash after the intro (UNREAL_ANDROID_MICROPROSE_SPLASH_V1)
 #endif
+	// Frame-critical class for the thread that drives the frame (same evidence as
+	// KHGRender). Failure is a no-op, never a fallback path.
+	if( !KhgSetCurrentThreadNice( KHG_GAME_THREAD_NICE ) )
+	{
+		// Failure is a no-op; the thread keeps its inherited priority.
+	}
 	DOUBLE OldTime = appSeconds();
+
+	// [KHG] Deadbeat frame budget. One anchor owns the whole pacer: the end of
+	// the last wait. spend = now - anchor is the work window the budget does not
+	// govern, so the bias is fed the deadline-to-deadline period instead. In the
+	// governed steady state the bias step is (period - budget) = 0, which makes
+	// the loop deadbeat and converges in one frame instead of walking.
+	unsigned long long PaceAnchorUsec = KhgMonoUsec();
+	INT PacePeriodUsec = 0;
+	INT PaceBiasUsec = 0;
+
 	while( GIsRunning && !GIsRequestingExit )
 	{
 #if defined(PLATFORM_ANDROID)
@@ -3420,6 +3479,11 @@ void MainLoop( UEngine* Engine )
 			AndroidProcessMainThreadRequests( Engine );
 			appSleep( 0.05 );
 			OldTime = appSeconds();
+			// A suspend is not a frame: re-anchor so the budget does not wake up
+			// owing a catch-up burst to the bias.
+			PaceAnchorUsec = KhgMonoUsec();
+			PacePeriodUsec = 0;
+			PaceBiasUsec = 0;
 			continue;
 		}
 #endif
@@ -3431,14 +3495,84 @@ void MainLoop( UEngine* Engine )
 		AndroidProcessMainThreadRequests( Engine );
 #endif
 
-		// Enforce optional maximum tick rate.
-		INT MaxTickRate = Engine->GetMaxTickRate();
-		if( MaxTickRate )
+		// [KHG] Engine-side frame budget (NOT vsync): the Android swapchain stays
+		// IMMEDIATE. One clock sample per pass feeds the deadline, the spin exit
+		// and the period measurement; the wait is a single absolute-deadline
+		// sleep plus a bounded spin tail. No new CV and no worker wake.
+		const unsigned long long PaceNowUsec = KhgMonoUsec();
+		const INT MaxTickRate = Engine->GetMaxTickRate();
+		const INT BudgetUsec = MaxTickRate > 0 ? (1000000 / MaxTickRate) : 0;
+		if( BudgetUsec > 0 )
 		{
-			DOUBLE Delta = (1.0/MaxTickRate) - (appSeconds()-OldTime);
-			if( Delta > 0.0 )
-				appSleep( Delta );
+			// Feed the bias the period the budget governs, clamped to one budget
+			// each way so a stall, a re-enable or a settings change cannot hand
+			// the loop an arbitrary budget.
+			if( PacePeriodUsec > 0 )
+			{
+				PaceBiasUsec += PacePeriodUsec - BudgetUsec;
+				if( PaceBiasUsec >  BudgetUsec ) PaceBiasUsec =  BudgetUsec;
+				if( PaceBiasUsec < -BudgetUsec ) PaceBiasUsec = -BudgetUsec;
+			}
+			INT TargetUsec = BudgetUsec - PaceBiasUsec;
+			if( TargetUsec < 1000 ) TargetUsec = 1000;      // floor: the budget never collapses
+
+			// [KHG] Re-anchor on the time the DISPLAY held this thread. When the
+			// compositor has every presentable image, vkAcquireNextImageKHR parks
+			// the render thread (~15.4 ms/frame measured on device) and
+			// the producer's handoff wait inherits it. Counting that block as
+			// engine work is what made every frame look over budget, so the cap
+			// could never fire and the frame rate was WSI-paced instead of
+			// budget-paced. The block is not work: move the anchor to the moment
+			// the engine regained the CPU, and the remainder is real engine work.
+			unsigned long long AcquireBlockUsec = 0, PresentBlockUsec = 0;
+			KhgPresentBlockUsec( AcquireBlockUsec, PresentBlockUsec );
+			(void)PresentBlockUsec;
+			const unsigned long long DisplaySlowerThanTarget =
+				(unsigned long long)( ( TargetUsec * 3 ) / 2 );
+			if( AcquireBlockUsec > 0 && AcquireBlockUsec < DisplaySlowerThanTarget && PaceNowUsec > PaceAnchorUsec )
+			{
+				// Never re-anchor past the sample: the block may start before the
+				// previous anchor when the tail overlapped the last wait.
+				const unsigned long long ShiftUsec = Min<unsigned long long>( AcquireBlockUsec, PaceNowUsec - PaceAnchorUsec );
+				PaceAnchorUsec += ShiftUsec;
+			}
+
+			const INT SpentUsec = PaceNowUsec > PaceAnchorUsec ? (INT)Min<unsigned long long>( PaceNowUsec - PaceAnchorUsec, 0x7fffffff ) : 0;
+			INT RemainUsec = TargetUsec - SpentUsec;
+
+			// A display period genuinely longer than the budget (a 30 Hz panel or
+			// a stalled compositor) cannot be fixed by an engine wait; stand the
+			// budget down cleanly and say so instead of fighting it.
+			if( AcquireBlockUsec >= DisplaySlowerThanTarget )
+			{
+				RemainUsec = 0;
+			}
+
+			const INT MarginUsec = RemainUsec > 0 ? Min<INT>( (INT)KHG_FRAME_CAP_SPIN_US, RemainUsec ) : 0;
+			const INT SleepUsec = KhgCapWaitDecision( TargetUsec, SpentUsec, MarginUsec );
+			if( SleepUsec > 0 )
+			{
+				KhgSleepUntilUsec( PaceAnchorUsec + (unsigned long long)( TargetUsec - MarginUsec ) );
+			}
+			if( RemainUsec > 0 )
+			{
+				// Bounded spin tail: it exists to absorb the sleep's wake latency,
+				// never to burn the work window. It exits on the same anchor the
+				// sleep used.
+				const unsigned long long DeadlineUsec = PaceAnchorUsec + (unsigned long long)TargetUsec;
+				// Bounded: a hard pause ceiling, so a clock that reads 0 or a
+				// deadline in the far future can never spin the loop away.
+				for( INT Guard = 0; Guard < 200000 && KhgMonoUsec() < DeadlineUsec; ++Guard )
+					KhgCapPause();
+			}
 		}
+
+		// Advance the anchor to the end of the wait. That end IS the deadline the
+		// budget governs, so the period is measured deadline to deadline, exactly
+		// the quantity the bias corrects.
+		const unsigned long long PaceEndUsec = KhgMonoUsec();
+		PacePeriodUsec = PaceEndUsec > PaceAnchorUsec ? (INT)Min<unsigned long long>( PaceEndUsec - PaceAnchorUsec, 1000000 ) : 0;
+		PaceAnchorUsec = PaceEndUsec;
 	}
 	GIsRunning = 0;
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)

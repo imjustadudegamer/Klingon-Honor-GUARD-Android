@@ -389,6 +389,9 @@ UBOOL UViewport::Exec( const char* Cmd, FOutputDevice* Out )
 		{
 			FMemMark Mark(GMem);
 			FColor* Buf = new(GMem,SizeX*SizeY)FColor;
+#if KHG_OVERLAP_TAIL
+			KhgRenderTailWait();
+#endif
 			RenDev->ReadPixels( Buf );
 			FILE* F = appFopen( File, "w+b" );
 			if( F )

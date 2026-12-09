@@ -296,7 +296,9 @@ void URender::DrawMesh
 	const FCoords&	Coords,
 	FVolActorLink*	LeafLights,
 	FActorLink*		Volumetrics,
-	DWORD			ExtraFlags
+	DWORD			ExtraFlags,
+	FTransTexture*	PrecomputedVerts,
+	INT				PrecomputedCount
 )
 {
 	guard(URender::DrawMesh);
@@ -316,15 +318,24 @@ void URender::DrawMesh
 				appMemset( Frame->Screen(Span->Start,i), appRand(), (Span->End-Span->Start)*4 );
 #endif
 
-	// Get transformed verts.
+	// Get transformed verts. The parallel frame job (KHG_MESH_JOB) fills a
+	// per-sprite buffer before the draw pass; only the owning sprite ever sees
+	// it, and the serial path stays byte-for-byte the way it was.
 	FTransTexture* Samples=NULL;
 	UBOOL bWire=0;
 	guardSlow(Transform);
-	STAT(uclock(GStat.MeshGetFrameTime));
-	Samples = New<FTransTexture>(GMem,Mesh->FrameVerts);
 	bWire = Frame->Viewport->IsOrtho() || Frame->Viewport->Actor->RendMap==REN_Wire;
-	Mesh->GetFrame( &Samples->Point, sizeof(Samples[0]), bWire ? GMath.UnitCoords : Coords, Owner );
-	STAT(uunclock(GStat.MeshGetFrameTime));
+	if( PrecomputedVerts && PrecomputedCount >= Mesh->FrameVerts )
+	{
+		Samples = PrecomputedVerts;
+	}
+	else
+	{
+		STAT(uclock(GStat.MeshGetFrameTime));
+		Samples = New<FTransTexture>(GMem,Mesh->FrameVerts);
+		Mesh->GetFrame( &Samples->Point, sizeof(Samples[0]), bWire ? GMath.UnitCoords : Coords, Owner );
+		STAT(uunclock(GStat.MeshGetFrameTime));
+	}
 	unguardSlow;
 
 

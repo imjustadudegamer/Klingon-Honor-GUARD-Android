@@ -113,6 +113,11 @@ void UClient::Init( UEngine* InEngine )
 void UClient::Flush()
 {
 	guard(UClient::Flush);
+#if KHG_OVERLAP_TAIL
+	// Producer-side flush must not reuse the renderer command buffer while the
+	// render thread's deferred present tail is still recording/submitting.
+	KhgRenderTailWait();
+#endif
 
 	for( INT i=0; i<Viewports.Num(); i++ )
 		if( Viewports(i)->RenDev )

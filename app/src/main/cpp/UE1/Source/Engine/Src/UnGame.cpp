@@ -9,9 +9,14 @@
 #include "EnginePrivate.h"
 #include "UnRender.h"
 #include "UnNet.h"
-#if defined(PLATFORM_ANDROID) // UNREAL_ANDROID_PERF_PROFILE_V1
-#include <android/log.h>
-#include <stdlib.h> // getenv
+#include "UnJobs.h"
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <atomic>
+
+#if defined(__linux__) || defined(__ANDROID__)
+#include <pthread.h>
 #endif
 
 /*-----------------------------------------------------------------------------
@@ -37,7 +42,8 @@ void UGameEngine::PaintProgress()
 	UViewport* Viewport=Client->Viewports(0);
 	Exchange(Viewport->Actor->FlashFog,LoadFog);
 	Exchange(Viewport->Actor->FlashScale,LoadScale);
-	Draw( Viewport, NULL, NULL );
+	KhgRenderFrame( this, Viewport );
+	KhgRenderTailWait();
 	Exchange(Viewport->Actor->FlashFog,LoadFog);
 	Exchange(Viewport->Actor->FlashScale,LoadScale);
 
@@ -182,6 +188,10 @@ void UGameEngine::Init()
 void UGameEngine::Destroy()
 {
 	guard(UGameEngine::Destroy);
+
+	// The producer is synchronous with the render thread; join it before the
+	// engine/level/renderer objects it uses are torn down.
+	KhgRenderThreadShutdown();
 
 	// Game exit.
 	if( GPendingLevel )
@@ -577,6 +587,10 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, char* Err
 	FString Str;
 	URL.String(Str);
 	debugf( NAME_Log, "LoadMap: %s", *Str );
+
+	// A deferred render tail can still reference the old viewport actor; finish it
+	// before loading/destroying the level.
+	KhgRenderTailWait();
 
 	// Remember current level's stack level.
 	INT SavedHubStackLevel = GLevel ? GLevel->GetLevelInfo()->HubStackLevel : 0;
@@ -1111,9 +1125,288 @@ static UBOOL UE1AndroidIsPlayerSetupMenu( UViewport* Viewport )
 }
 #endif
 
+//-----------------------------------------------------------------------------
+// Dedicated render thread: producer / renderer handoff.
+//
+// The renderer traverses the level and records command buffers. It reads actor,
+// level, model and texture state, so the producer is parked at the handoff
+// while it runs; simulation for the next frame starts only after the render
+// thread has released the world. With KHG_RENDER_THREAD=1 the Vulkan backend
+// thread is compiled out and this thread owns submit/present too, so there is
+// one render handoff rather than a second submit handoff. This is the ownership
+// boundary UE1's mutable world permits without a full render-world snapshot.
+//-----------------------------------------------------------------------------
+#if KHG_RENDER_THREAD
+namespace
+{
+	std::thread					GRenderThread;
+#if defined(__linux__) || defined(__ANDROID__)
+	pthread_t					GRenderPthread = 0;
+#endif
+	std::mutex					GRenderMutex;
+	std::condition_variable		GRenderCv;
+	std::condition_variable		GRenderDoneCv;
+	UEngine*					GRenderEngine = nullptr;
+	UViewport*					GRenderViewport = nullptr;
+	uint64_t					GRenderRequest = 0;
+	uint64_t					GRenderDone = 0;
+	bool						GRenderStop = false;
+	bool						GRenderStarted = false;
+	bool						GRenderJoined = false;
+	UViewport*					GRenderTailViewport = nullptr;
+	bool						GRenderTailPending = false;
+	std::condition_variable		GRenderTailCv;
+	std::exception_ptr			GRenderError;
+
+	// [KHG] Park census. A notification is only issued to a thread that is
+	// actually parked, so an unparked handoff costs one atomic load instead of a
+	// futex_wake syscall. Every flag is set while holding GRenderMutex and read
+	// by the waker under it, so a publish cannot race past a park.
+	std::atomic<bool>			GRenderParked { false };
+	std::atomic<bool>			GProducerParked { false };
+	std::atomic<bool>			GTailParked { false };
+
+	// Producer-side barrier before touching the window/swapchain. The world
+	// simulation is already finished at this point, so overlap is retained; this
+	// only prevents SDL/Android surface or viewport-size mutation from racing the
+	// renderer-owned tail.
+	void KhgRenderTailWaitImpl()
+	{
+#if KHG_OVERLAP_TAIL && KHG_RENDER_THREAD
+#if defined(__linux__) || defined(__ANDROID__)
+		if( GRenderStarted && pthread_equal( pthread_self(), GRenderPthread ) )
+			return;
+#else
+		if( GRenderStarted && std::this_thread::get_id() == GRenderThread.get_id() )
+			return;
+#endif
+		std::unique_lock<std::mutex> Lock( GRenderMutex );
+		// Look before parking: the tail is usually already finished by the time
+		// the producer asks, and a predicate test under the lock costs no syscall.
+		if( !GRenderTailPending && GRenderDone == GRenderRequest )
+			return;
+		GTailParked.store( true, std::memory_order_relaxed );
+		GRenderTailCv.wait( Lock, []
+		{
+			// No renderer-owned tail and no in-flight recording. Producer-side
+			// window/swapchain/readback mutation is only legal in this state.
+			return ( !GRenderTailPending && GRenderDone == GRenderRequest ) || GRenderStop;
+		} );
+		GTailParked.store( false, std::memory_order_relaxed );
+#endif
+	}
+
+	// Called on the render thread at the end of UEngine::Draw. The actual
+	// Viewport::Unlock is run by RenderThreadMain after it signals the producer,
+	// so simulation overlaps postprocess + queue submit + present.
+	void KhgRenderTailSubmit( UViewport* Viewport )
+	{
+#if KHG_OVERLAP_TAIL && KHG_RENDER_THREAD
+		GRenderTailViewport = Viewport;
+#else
+		if( Viewport )
+			Viewport->Unlock( 1 );
+#endif
+	}
+
+	void RenderThreadMain()
+	{
+#if defined(__linux__) || defined(__ANDROID__)
+		pthread_setname_np( pthread_self(), "KHGRender" );
+#endif
+		// Frame-critical class: the census showed this thread's involuntary
+		// switches are preemption outside every wait, so it takes the scheduler
+		// class that stops incidental threads preempting it mid-recording.
+		if( !KhgSetCurrentThreadNice( KHG_RENDER_THREAD_NICE ) )
+		{
+		}
+		for( ;; )
+		{
+			UEngine* Engine = nullptr;
+			UViewport* Viewport = nullptr;
+			uint64_t Seq = 0;
+			{
+				std::unique_lock<std::mutex> Lock( GRenderMutex );
+				// Look before parking: a request published while the tail ran is
+				// already visible here, so back-to-back frames cost no futex.
+				if( !GRenderStop && GRenderRequest <= GRenderDone )
+				{
+					GRenderParked.store( true, std::memory_order_relaxed );
+					GRenderCv.wait( Lock, [&] { return GRenderStop || GRenderRequest > GRenderDone; } );
+					GRenderParked.store( false, std::memory_order_relaxed );
+				}
+				if( GRenderStop && GRenderRequest == GRenderDone )
+					return;
+				Engine = GRenderEngine;
+				Viewport = GRenderViewport;
+				Seq = GRenderRequest;
+			}
+
+			try
+			{
+				if( Engine && Viewport )
+					Engine->Draw( Viewport, 0, 0 );
+			}
+			catch( ... )
+			{
+				std::lock_guard<std::mutex> Lock( GRenderMutex );
+				if( !GRenderError )
+					GRenderError = std::current_exception();
+			}
+
+			UViewport* TailViewport = nullptr;
+			bool ProducerParked = false;
+			{
+				std::lock_guard<std::mutex> Lock( GRenderMutex );
+				TailViewport = GRenderTailViewport;
+				GRenderTailViewport = nullptr;
+				GRenderTailPending = TailViewport != nullptr;
+				GRenderDone = Seq;
+				// One notification for the frame: release the producer only if it
+				// is actually parked on the handoff.
+				ProducerParked = GProducerParked.load( std::memory_order_relaxed );
+			}
+			if( ProducerParked )
+				GRenderDoneCv.notify_one();
+
+			// Producer is now free to simulate; run the renderer-owned tail.
+			if( TailViewport )
+			{
+				TailViewport->Unlock( 1 );
+				bool TailParked = false;
+				{
+					std::lock_guard<std::mutex> Lock( GRenderMutex );
+					GRenderTailPending = false;
+					TailParked = GTailParked.load( std::memory_order_relaxed );
+				}
+				if( TailParked )
+					GRenderTailCv.notify_one();
+			}
+		}
+	}
+
+	bool StartRenderThread()
+	{
+		if( GRenderStarted )
+			return true;
+#if defined(__linux__) || defined(__ANDROID__)
+		pthread_attr_t Attr;
+		pthread_attr_init( &Attr );
+		pthread_attr_setstacksize( &Attr, 2 * 1024 * 1024 );
+		int Rc = pthread_create( &GRenderPthread, &Attr, [](void*) -> void* { RenderThreadMain(); return nullptr; }, nullptr );
+		pthread_attr_destroy( &Attr );
+		if( Rc != 0 )
+			return false;
+		GRenderStarted = true;
+		GRenderJoined = false;
+		return true;
+#else
+		try
+		{
+			GRenderThread = std::thread( RenderThreadMain );
+			GRenderStarted = true;
+			return true;
+		}
+		catch( ... )
+		{
+			return false;
+		}
+#endif
+	}
+}
+
+ENGINE_API void KhgRenderFrame( UEngine* Engine, UViewport* Viewport )
+{
+	std::unique_lock<std::mutex> Lock( GRenderMutex );
+	if( GRenderStop )
+	{
+		// Shutdown has begun; the engine/level may already be gone.
+		return;
+	}
+	if( !StartRenderThread() )
+	{
+		// Thread creation failed: execute on the caller rather than dropping the
+		// frame. This is not a runtime optimization switch; it only covers an
+		// unavailable thread.
+		Lock.unlock();
+		if( Engine && Viewport )
+			Engine->Draw( Viewport, 0, 0 );
+		return;
+	}
+	GRenderEngine = Engine;
+	GRenderViewport = Viewport;
+	uint64_t Seq = ++GRenderRequest;
+	// Signal only a parked renderer; while the mutex is held a racing park cannot
+	// miss the request because it re-tests the predicate under the same lock.
+	if( GRenderParked.load( std::memory_order_relaxed ) )
+		GRenderCv.notify_one();
+	// Look before parking: a renderer that finished the recording inside this
+	// critical section already published Done, and parking would cost a futex
+	// pair for a wait that is over.
+	if( GRenderDone < Seq )
+	{
+		GProducerParked.store( true, std::memory_order_relaxed );
+		GRenderDoneCv.wait( Lock, [&] { return GRenderDone >= Seq || GRenderStop; } );
+		GProducerParked.store( false, std::memory_order_relaxed );
+	}
+	if( GRenderError )
+	{
+		std::exception_ptr Error = GRenderError;
+		GRenderError = nullptr;
+		Lock.unlock();
+		std::rethrow_exception( Error );
+	}
+}
+
+ENGINE_API void KhgRenderThreadShutdown()
+{
+#if defined(__linux__) || defined(__ANDROID__)
+	{
+		std::lock_guard<std::mutex> Lock( GRenderMutex );
+		GRenderStop = true;
+	}
+	GRenderCv.notify_all();
+	GRenderTailCv.notify_all();
+	if( GRenderStarted && !GRenderJoined )
+	{
+		pthread_join( GRenderPthread, nullptr );
+		GRenderJoined = true;
+	}
+#else
+	{
+		std::lock_guard<std::mutex> Lock( GRenderMutex );
+		GRenderStop = true;
+	}
+	GRenderCv.notify_all();
+	GRenderTailCv.notify_all();
+	if( GRenderThread.joinable() )
+		GRenderThread.join();
+#endif
+}
+#else
+ENGINE_API void KhgRenderFrame( UEngine* Engine, UViewport* Viewport )
+{
+	if( Engine && Viewport )
+		Engine->Draw( Viewport, 0, 0 );
+}
+ENGINE_API void KhgRenderThreadShutdown() {}
+#endif
+
+ENGINE_API void KhgRenderTailWait()
+{
+#if KHG_RENDER_THREAD
+	KhgRenderTailWaitImpl();
+#endif
+}
+
 void UGameEngine::Draw( UViewport* Viewport, BYTE* HitData, INT* HitSize )
 {
 	guard(UGameEngine::Draw);
+
+	// One monotonic sample for everything in this frame that needs only the
+	// current time (render stats, corona decay, audio listener time).
+	appUpdateFrameClock();
+
 
 	// Get view location.
 	AActor*      ViewActor    = Viewport->Actor;
@@ -1151,10 +1444,14 @@ void UGameEngine::Draw( UViewport* Viewport, BYTE* HitData, INT* HitSize )
 	Frame->bAndroidSetupMenu = UE1AndroidIsPlayerSetupMenu( Viewport );
 #endif
 
-	// Update level audio.
+	// Update level audio. The render thread executes this path, so make the
+	// OpenAL context current for this thread before any AL call.
 	if( Audio )
 	{
+		Audio->MakeRenderThreadCurrent();
 		uclock(GLevel->AudioTickCycles);
+		// The AL update can block on the mixer's device lock; counted as its own
+		// site so an audio wake misattributed to the renderer is visible.
 		Audio->Update( ViewActor->Region, Frame->Coords );
 		uunclock(GLevel->AudioTickCycles);
 	}
@@ -1183,8 +1480,13 @@ void UGameEngine::Draw( UViewport* Viewport, BYTE* HitData, INT* HitSize )
 		UE1FMVPresentFrame( Viewport, Frame, /*bBlackBackdrop=*/1 );
 #endif
 
-	// Done.
+	// Done. Under KHG_OVERLAP_TAIL the render thread defers Unlock until after
+	// it has signalled the producer, so simulation overlaps postprocess/submit.
+#if KHG_RENDER_THREAD
+	KhgRenderTailSubmit( Viewport );
+#else
 	Viewport->Unlock( 1 );
+#endif
 	MemMark.Pop();
 	DynMark.Pop();
 	SceneMark.Pop();
@@ -1275,7 +1577,11 @@ INT UGameEngine::GetMaxTickRate()
 	if( GLevel && GLevel->NetDriver && !GLevel->NetDriver->ServerConnection )
 		return GLevel->NetDriver->MaxTicksPerSecond;
 	else
-		return 0;
+		// [KHG] Single player has no NetDriver, and this override used to return
+		// 0 here, which silently bypassed UEngine::GetMaxTickRate()'s Android
+		// IMMEDIATE-present frame cap: MainLoop asked the engine for its rate,
+		// got 0 and never ran the budget.
+		return UEngine::GetMaxTickRate();
 	unguard;
 }
 
@@ -1512,27 +1818,6 @@ void UGameEngine::Tick( FLOAT DeltaSeconds )
 
 	uunclock(LocalTickCycles);
 	TickCycles=LocalTickCycles;
-#if defined(PLATFORM_ANDROID) // UNREAL_ANDROID_PERF_PROFILE_V1 — CPU frame breakdown to Khg.log (grep KHG_PERF)
-	{
-		// [KHG] perf breakdown: game = GLevel->Tick (AI/physics/script); render+present = Client->Tick (canvas + Vulkan submit, blocks on the 2-frame fence so high here with low game = GPU/vsync-bound). OFF by default; set env KHG_PERF to re-enable.
-		static const bool kPerfOn = ( getenv("KHG_PERF") != NULL );
-		if( kPerfOn )
-		{
-			static DOUBLE accTick=0.0, accGame=0.0, accClient=0.0; static INT pfN=0;
-			accTick   += (DOUBLE)TickCycles   * GSecondsPerCycle * 1000.0;
-			accGame   += (DOUBLE)GameCycles   * GSecondsPerCycle * 1000.0;
-			accClient += (DOUBLE)ClientCycles * GSecondsPerCycle * 1000.0;
-			if( ++pfN >= 120 )
-			{
-				DOUBLE t = accTick/pfN, g = accGame/pfN, c = accClient/pfN;
-				__android_log_print( ANDROID_LOG_INFO, "KHG_PERF",
-					"cpu/frame total=%.2fms game=%.2fms render+present=%.2fms | %.0f fps (%s-bound)",
-					t, g, c, (t>0.0)?1000.0/t:0.0, (c>g)?"render/gpu":"game" );
-				accTick=accGame=accClient=0.0; pfN=0;
-			}
-		}
-	}
-#endif
 	GTicks++;
 	unguard;
 }

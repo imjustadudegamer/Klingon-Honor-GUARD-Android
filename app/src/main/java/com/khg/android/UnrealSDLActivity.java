@@ -517,16 +517,29 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
         return new File(root, "System");
     }
 
+    // [KHG] The 900 ms config poll re-opened and parsed Unreal.ini on the UI
+    // thread every time; that parse is where SDLActivity's ~150 minor faults per
+    // 256 frames came from. A stat answers "did it change" without touching the
+    // file, so the parse only runs when it did -- same value, same 900 ms
+    // freshness, no allocation and no page faults on the UI thread otherwise.
+    private long    lastIniLenV124 = -1L, lastIniMtimeV124 = -1L;
+    private boolean lastIniEnabledV124 = true;
+
     private boolean readTouchControlsEnabledV124() {
         File systemDir = unrealSystemDirV124();
-        Boolean found = null;
-        if (systemDir != null) {
-            // UNREAL_ANDROID_SINGLE_INI_V151: Unreal.ini is the one and only config file. The in-game
-            // options toggle SaveConfig-writes bTouchControls there, and the shipped/healed Unreal.ini
-            // seeds it. The old User.ini/AndroidUI.ini fallbacks were removed with those files.
-            found = readTouchControlsFlagV124(new File(systemDir, "Unreal.ini"), found);
-        }
-        return found != null ? found.booleanValue() : true;
+        if (systemDir == null) return true;
+        // UNREAL_ANDROID_SINGLE_INI_V151: Unreal.ini is the one and only config file. The in-game
+        // options toggle SaveConfig-writes bTouchControls there, and the shipped/healed Unreal.ini
+        // seeds it. The old User.ini/AndroidUI.ini fallbacks were removed with those files.
+        File ini = new File(systemDir, "Unreal.ini");
+        long len = ini.length();            // 0 when missing
+        long mtime = ini.lastModified();    // 0 when missing
+        if (len == lastIniLenV124 && mtime == lastIniMtimeV124) return lastIniEnabledV124;
+        Boolean found = readTouchControlsFlagV124(ini, null);
+        lastIniLenV124 = len;
+        lastIniMtimeV124 = mtime;
+        lastIniEnabledV124 = found != null ? found.booleanValue() : true;
+        return lastIniEnabledV124;
     }
 
     private Boolean readTouchControlsFlagV124(File ini, Boolean current) {
@@ -678,10 +691,42 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
 
         private final Runnable redrawRunnable = new Runnable() {
             @Override public void run() {
-                invalidate();
+                // [KHG] The overlay used to invalidate() the whole view every 66 ms
+                // forever, so an auto-hidden overlay still forced a full HWUI frame
+                // (Choreographer vsync + RenderThread draw + an SDLActivity wake)
+                // for pixels nobody could see. Poll at the same cadence so the
+                // menu/config state is still observed as before, but only
+                // invalidate while something is on screen; a touch asks for its
+                // own redraw through touchRedraw().
+                if (!overlayVisible()) refreshState();
+                boolean visible = overlayVisible();
+                if (visible) invalidate();
+                // Same 66 ms ticker as before, so the menu/config poll cadence and
+                // every visual timing are unchanged; what changed is that a hidden
+                // overlay no longer forces an HWUI frame out of it.
                 postDelayed(this, 66L);
             }
         };
+
+        // Redraw for a touch-driven state change and keep exactly one ticker
+        // pending, so an interaction does not wait for the hidden-state poll.
+        private void touchRedraw() {
+            invalidate();
+            removeCallbacks(redrawRunnable);
+            postDelayed(redrawRunnable, 66L);
+        }
+
+        // True when the overlay can put anything on screen this frame: controls
+        // enabled and either the menu is up, a finger is held, or the 4 s
+        // auto-hide has not expired. Mirrors onDraw's own visibility decision.
+        private boolean overlayVisible() {
+            if (!enabled) return false;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (lastTouchMs == 0) lastTouchMs = now;
+            if (menuVisible) return true;
+            if (moveFinger != -1 || lookFinger != -1 || anyActionFinger()) return true;
+            return now - lastTouchMs <= 4000L;
+        }
 
         private void refreshState() {
             long now = android.os.SystemClock.uptimeMillis();
@@ -803,6 +848,7 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
                 int mi = event.getActionIndex();
                 if (hitPill(event.getX(mi), event.getY(mi), getWidth(), getHeight(), MENU_CX, MENU_CY, MENU_HW, MENU_HH)) {
                     lastTouchMs = android.os.SystemClock.uptimeMillis();
+                    touchRedraw();
                     sendMenuEscTap();
                     return true;
                 }
@@ -818,6 +864,9 @@ public class UnrealSDLActivity extends SDLActivity implements InputManager.Input
             }
 
             int action = event.getActionMasked();
+            // A press/release changes what the overlay draws; ask for that redraw
+            // directly instead of waiting for the (possibly 250 ms) hidden poll.
+            if (action != MotionEvent.ACTION_MOVE) touchRedraw();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
                 int index = event.getActionIndex();
                 return onPointerDown(event.getPointerId(index), event.getX(index), event.getY(index));

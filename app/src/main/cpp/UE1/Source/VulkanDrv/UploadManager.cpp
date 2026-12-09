@@ -3,9 +3,13 @@
 #include "UploadManager.h"
 #include "UVulkanRenderDevice.h"
 #include "CachedTexture.h"
+#include "UnJobs.h"
 
 UploadManager::UploadManager(UVulkanRenderDevice* renderer) : renderer(renderer)
 {
+	// Steady-state maps queue a few dozen new textures per map load; reserve so
+	// the vector never reallocates during the first seconds of a level.
+	PendingUploads.reserve(256);
 }
 
 UploadManager::~UploadManager()
@@ -157,6 +161,29 @@ void UploadManager::UploadData(CachedTexture* tex, const FTextureInfo& Info, boo
 			AddPendingUpload(tex, region, false);
 
 			uploader->UploadRect(UploadData + UploadBufferPos, Mip, 0, 0, Mip->USize, Mip->VSize, Info.Palette, masked);
+
+			// [KHG] Light and fog maps only have UClamp x VClamp texels of real data: FLightManager
+			// allocates USize*VClamp DWORDs (UnLight.cpp:1832) while the texture page is USize x VSize, so
+			// the padding is uninitialised FMemCache memory (it is not zeroed) and UploadRect copies it as
+			// if it were texels. Bilinear sampling touches that padding along every surface edge, and it
+			// dominates long thin trim facets -- door frames/bevels -- which is exactly where the recycled
+			// lightmap colours showed up as coloured banding/patterning. Replicate the last valid column
+			// and row into the padding so it is deterministic. Upload-side, so bindless and compat share it.
+			if (level == 0 && !masked && Info.Format == TEXF_RGB32 &&
+				Info.UClamp > 0 && Info.VClamp > 0 &&
+				(Info.UClamp < (INT)mipwidth || Info.VClamp < (INT)mipheight))
+			{
+				uint32_t ValidU = (uint32_t)Info.UClamp < mipwidth ? (uint32_t)Info.UClamp : mipwidth;
+				uint32_t ValidV = (uint32_t)Info.VClamp < mipheight ? (uint32_t)Info.VClamp : mipheight;
+				uint32_t* Pixels = (uint32_t*)(UploadData + UploadBufferPos);
+				for (uint32_t y = 0; y < mipheight; y++)
+				{
+					uint32_t* Row = Pixels + (size_t)y * mipwidth;
+					const uint32_t* Src = Pixels + (size_t)(y < ValidV ? y : ValidV - 1) * mipwidth;
+					for (uint32_t x = ValidU; x < mipwidth; x++)
+						Row[x] = Src[ValidU - 1];
+				}
+			}
 
 			INT mipsize = uploader->GetUploadSize(0, 0, Mip->USize, Mip->VSize);
 			mipsize = (mipsize + 15) / 16 * 16; // memory alignment

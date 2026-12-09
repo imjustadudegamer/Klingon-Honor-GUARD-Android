@@ -7,6 +7,9 @@
 =============================================================================*/
 
 #include "CorePrivate.h"
+#include "UnJobs.h"
+#include "UnLock.h"
+#include <mutex>
 
 /*-----------------------------------------------------------------------------
 	FName statics.
@@ -16,6 +19,10 @@ UBOOL				FName::Initialized = false;
 INT					FName::Duplicate =0;
 FNameEntry*			FName::NameHash[8192];
 TArray<FNameEntry*>	FName::Names(E_NoInit);
+// Lookup only touches one hash bin; insertion also takes a rare global insert
+// lock so Names/Available grow under one writer.
+static FKhgSpinLock	GKhgNameHashLocks[64];
+static std::mutex	GKhgNameInsertMutex;
 TArray<INT>         FName::Available(E_NoInit);
 
 /*-----------------------------------------------------------------------------
@@ -74,17 +81,21 @@ FName::FName( const char* Name, EFindName FindType )
 	}
 	ValidName[Count]=0;
 
-	// Try to find the name in the hash.
+	// Try to find the name in the hash. Only this bin is serialized.
 	INT iHash = appStrihash(ValidName) & (ARRAY_COUNT(NameHash)-1);
+	FKhgSpinLock& BinLock = GKhgNameHashLocks[iHash & (ARRAY_COUNT(GKhgNameHashLocks)-1)];
+	BinLock.Lock();
 	for( FNameEntry* Hash=NameHash[iHash]; Hash; Hash=Hash->HashNext )
 	{
 		if( appStricmp( ValidName, Hash->Name )==0 )
 		{
 			// Found it in the hash.
 			Index = Hash->Index;
+			BinLock.Unlock();
 			return;
 		}
 	}
+	BinLock.Unlock();
 
 	// Didn't find name.
 	if( FindType==FNAME_Find )
@@ -93,6 +104,23 @@ FName::FName( const char* Name, EFindName FindType )
 		Index = NAME_None;
 		return;
 	}
+
+	// Serialize insertion (Names/Available growth and the bin re-check).
+	std::lock_guard<std::mutex> InsertLock( GKhgNameInsertMutex );
+	BinLock.Lock();
+	for( FNameEntry* Hash=NameHash[iHash]; Hash; Hash=Hash->HashNext )
+	{
+		if( appStricmp( ValidName, Hash->Name )==0 )
+		{
+			Index = Hash->Index;
+			BinLock.Unlock();
+			return;
+		}
+	}
+
+	// Interning mutates the name table; it is main-owner work and never a job.
+	if( KhgIsJobWorker() || KhgInJobPhase() )
+		appErrorf( "FName('%s') interned from a parallel job", ValidName );
 
 	// Find an available entry in the name table.
 	if( Available.Num() )
@@ -104,6 +132,7 @@ FName::FName( const char* Name, EFindName FindType )
 
 	// Allocate the name and set it.
 	Names(Index) = NameHash[iHash] = AllocateNameEntry( ValidName, Index, 0, NameHash[iHash] );
+	BinLock.Unlock();
 
 	// Set intrinsic flag.
 	if( FindType==FNAME_Intrinsic )
@@ -214,6 +243,10 @@ void FName::InitTables()
 {
 	guard(FName::InitTables);
 	check(!Initialized);
+
+	// Keep the name table's data pointer stable for lock-free accessors.
+	// The hardcoded + game name set is well below this in KHG.
+	Names.Reserve( 262144 );
 
 	// Init the name hash.
 	for( int i=0; i<ARRAY_COUNT(FName::NameHash); i++ )

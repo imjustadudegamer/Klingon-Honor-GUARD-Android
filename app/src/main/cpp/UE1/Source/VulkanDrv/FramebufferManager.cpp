@@ -84,5 +84,11 @@ void FramebufferManager::DestroySwapChainFramebuffers()
 
 VulkanFramebuffer* FramebufferManager::GetSwapChainFramebuffer()
 {
-	return SwapChainFramebuffers[renderer->Commands->PresentImageIndex].get();
+	const int index = renderer->Commands->PresentImageIndex;
+	if( index < 0 || index >= (int)SwapChainFramebuffers.size() )
+	{
+		debugf( NAME_Warning, "VulkanDrv: present framebuffer index %d out of range (%d images)", index, (int)SwapChainFramebuffers.size() );
+		return nullptr;
+	}
+	return SwapChainFramebuffers[index].get();
 }

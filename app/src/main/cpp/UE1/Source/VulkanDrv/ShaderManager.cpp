@@ -48,6 +48,7 @@ ShaderManager::ShaderManager(UVulkanRenderDevice* renderer) : renderer(renderer)
 	Postprocess.VertexShader = MakeShader(dev, g_PPStepVertSpv, sizeof(g_PPStepVertSpv), "PPStep.vert");
 	for (int i = 0; i < 16; i++)
 		Postprocess.FragmentPresentShader[i] = MakeShader(dev, g_PresentFragSpv, sizeof(g_PresentFragSpv), "Present.frag");
+	Postprocess.FXAA = MakeShader(dev, g_FXAASpv, sizeof(g_FXAASpv), "FXAA.frag");
 
 	// Bloom is disabled at runtime (Bloom=0, not 1:1); these shaders exist only so RenderPassManager's bloom pipeline creation compiles — the pass never executes.
 	Bloom.Extract        = MakeShader(dev, g_BloomExtractSpv, sizeof(g_BloomExtractSpv), "BloomExtract.frag");

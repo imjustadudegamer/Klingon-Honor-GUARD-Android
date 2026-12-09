@@ -11,6 +11,7 @@ Revision history:
 =============================================================================*/
 
 #include "CorePrivate.h"
+#include "UnJobs.h"
 
 /*-----------------------------------------------------------------------------
 	Globals.
@@ -2966,6 +2967,10 @@ void UObject::ProcessInternal( FFrame& Stack )
 void UObject::ProcessEvent( UFunction* Function, void* Parms )
 {
 	guard(UObject::ProcessEvent);
+	// Script VM state (GProperty/GBoolAddr/GScriptEntryTag) is thread-local, so
+	// the render thread can execute the render-phase script (camera, HUD,
+	// weapon view) while the producer is parked. Side-effect order is still the
+	// frame handoff order; no second script context touches the same object.
 
 	// Reject.
 	if

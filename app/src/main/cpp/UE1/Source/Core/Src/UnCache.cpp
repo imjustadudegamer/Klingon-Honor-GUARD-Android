@@ -11,6 +11,7 @@ Revision history:
 =============================================================================*/
 
 #include "CorePrivate.h"
+#include "UnJobs.h"
 
 /*-----------------------------------------------------------------------------
 	Init & Exit.
@@ -28,17 +29,30 @@ void FMemCache::Init
 )
 {
 	guard(FMemCache::Init);
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 	check( Initialized==0 );
 
 	// Remember totals.
 	MemTotal   = BytesToAllocate;
 	ItemsTotal = MaxItems;
-	MruId      = 0;
-	MruItem    = NULL;
 
 	// Allocate cache memory.
 	if( Start ) CacheMemory = (BYTE *)Start;
 	else		CacheMemory = (BYTE *)appMalloc( BytesToAllocate, "CacheMemory" );
+#if (defined(__linux__) || defined(__ANDROID__)) && defined(MADV_HUGEPAGE)
+	// The cache is a large, long-lived anonymous region. Ask the kernel for
+	// transparent huge pages so its first touch costs tens of faults instead
+	// of one per 4 KB page; failure is harmless and keeps the normal mapping.
+	if( !Start && CacheMemory && BytesToAllocate >= 2*1024*1024 )
+	{
+		const uintptr_t PageMask = (uintptr_t)(sysconf( _SC_PAGESIZE ) - 1);
+		void* Aligned = (void*)((uintptr_t)CacheMemory & ~PageMask);
+		size_t AlignedSize = ((uintptr_t)CacheMemory + BytesToAllocate - (uintptr_t)Aligned);
+		madvise( Aligned, AlignedSize, MADV_HUGEPAGE );
+	}
+#endif
 
 	// Allocate item tracking memory.
 	ItemMemory       = appMalloc( MaxItems*sizeof(FCacheItem)+CACHE_LINE_SIZE-1, "CacheItems" );
@@ -104,7 +118,7 @@ void FMemCache::Init
 
 	// Success.
 	Initialized=1;
-	CheckState();
+	ConditionalCheckState();
 	unguard;
 }
 
@@ -114,7 +128,10 @@ void FMemCache::Init
 void FMemCache::Exit( int FreeMemory )
 {
 	guard(FMemCache::Exit);
-	CheckState();
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
+	ConditionalCheckState();
 
 	// Release all memory.
 	appFree( ItemMemory );
@@ -196,11 +213,16 @@ FMemCache::FCacheItem* FMemCache::FlushItem( FCacheItem* Item, UBOOL IgnoreLocke
 }
 
 //
-// Make sure the state is valid.
+// Make sure the state is valid. Debug/CHECK_ALL only: release carries neither
+// the calls nor the validation body.
 //
+#if CHECK_ALL || defined(_DEBUG)
 void FMemCache::CheckState()
 {
 	guard(FMemCache::CheckState);
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 
 	// Make sure we're initialized.
 	check( Initialized == 1 );
@@ -289,6 +311,18 @@ void FMemCache::CheckState()
 	// Success.
 	unguard;
 }
+#endif // CHECK_ALL || _DEBUG
+
+#if KHG_CACHE_THREADSAFE
+void FMemCache::UnlockItem( FCacheItem* Item )
+{
+	if( !Item )
+		return;
+	DWORD Hash = GHash( (DWORD)Item->Id );
+	std::lock_guard<std::recursive_mutex> Lock( CacheShards[Hash & (KHG_CACHE_SHARDS-1)] );
+	Item->Cost -= COST_INFINITE;
+}
+#endif
 
 //
 // Create a block of free space in the cache, and link it in.
@@ -362,9 +396,10 @@ void FMemCache::CreateNewFreeSpace
 //
 void FMemCache::Flush( QWORD Id, DWORD Mask, UBOOL IgnoreLocked )
 {
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 	guard(FMemCache::Flush);
-	MruId     = 0;
-	MruItem   = NULL;
 
 	// Special case for flushing all items.
 	if( Id == 0 )
@@ -446,6 +481,9 @@ BYTE* FMemCache::Create
 )
 {
 	guard(FMemCache::Create);
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 	uclock(CreateCycles);
 	check( Initialized );
 	check( CreateSize > 0 );
@@ -524,9 +562,10 @@ BYTE* FMemCache::Create
 	debug( ((PTRINT)Result & (Alignment-1)) == 0 );
 
 	// Claim BestFirst for the block we're creating, and lock it.
-	BestFirst->Time = (FCacheItem::TCacheTime)Time;
-	BestFirst->Id   = Id;
-	BestFirst->Cost = CreateSize + COST_INFINITE;
+	BestFirst->Time  = (FCacheItem::TCacheTime)Time;
+	BestFirst->Id    = Id;
+	BestFirst->Cost  = CreateSize + COST_INFINITE;
+	BestFirst->Owner = this;
 
 	// Hash it.
 	FCacheItem** HashPtr	= &HashItems[GHash(Id)];
@@ -581,11 +620,24 @@ BYTE* FMemCache::Create
 //
 void FMemCache::Tick()
 {
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 	guard(FMemCache::Tick);
 	uclock(TickCycles);
 	ConditionalCheckState();
-	MruId     = 0;
-	MruItem   = NULL;
+
+	// Throttle: Time advances every tick, but the item list is walked only every
+	// KHG_CACHE_TICK_INTERVAL-th tick (release default 2). A debug build can
+	// change it with CACHETICK n.
+	if( TickInterval > 1 && ++TickSkip < TickInterval )
+	{
+		Time++;
+		uunclock(TickCycles);
+		return;
+	}
+	TickSkip = 0;
+
 
 	// Init memory stats.
 	MemFresh = MemStale = 0;
@@ -602,22 +654,29 @@ void FMemCache::Tick()
 		{
 			appErrorf( "Cache item %08X still locked in call to Tick", Item->Id );
 		}
-		else if( Time - Item->Time > 1)
-		{
-			// Exponentially decrease Cost for stale items.
-			Item->Cost -= Item->Cost >> 5;
-			MemStale   += Item->LinearNext->Data - Item->Data;
-			ItemsStale++;
-		}
-		else if( Time - Item->Time == 1)
-		{
-			// Cut Cost by 1/4th as soon as it first becomes stale.
-			Item->Cost = Item->Cost >> 2;
-		}
 		else
 		{
-			MemFresh += Item->LinearNext->Data - Item->Data;
-			ItemsFresh++;
+			// Age is in engine ticks. The list is walked every TickInterval
+			// ticks, so replay exactly the decay steps an every-tick walk would
+			// have applied: the first stale tick cuts Cost by 1/4, every later
+			// stale tick exponentially decays it. This keeps tick-2 retention
+			// (and therefore RSS) identical to the retail every-tick walk.
+			INT Age = Time - Item->Time;
+			if( Age > 0 )
+			{
+				INT Steps = ( Age > TickInterval ) ? TickInterval : Age - 1;
+				if( Age <= TickInterval )
+					Item->Cost = Item->Cost >> 2;
+				for( INT Step=0; Step<Steps; Step++ )
+					Item->Cost -= Item->Cost >> 5;
+				MemStale   += Item->LinearNext->Data - Item->Data;
+				ItemsStale++;
+			}
+			else
+			{
+				MemFresh += Item->LinearNext->Data - Item->Data;
+				ItemsFresh++;
+			}
 		}
 	}
 
@@ -633,6 +692,9 @@ void FMemCache::Tick()
 
 UBOOL FMemCache::Exec( const char* Cmd, FOutputDevice* Out )
 {
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 	guard(FMemCache::Exec);
 	if( ParseCommand(&Cmd,"DUMPCACHE") )
 	{
@@ -651,7 +713,7 @@ UBOOL FMemCache::Exec( const char* Cmd, FOutputDevice* Out )
 		}
 		return 1;
 	}
-	else return 0;
+	return 0;
 	unguard;
 }
 
@@ -664,6 +726,9 @@ UBOOL FMemCache::Exec( const char* Cmd, FOutputDevice* Out )
 //
 void FMemCache::Status( char *StatusText )
 {
+#if KHG_CACHE_THREADSAFE
+	FAllShardLock All( *this );
+#endif
 	// Display stats.
 	appSprintf
 	(

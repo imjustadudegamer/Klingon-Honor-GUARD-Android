@@ -13,6 +13,20 @@
 
 #define MAX_SOURCES 64
 
+// 1 = compare cached voice state and touch OpenAL only when it changed.
+// 0 = pre-optimization per-frame alGetSourcei/UpdateVoice loop (fallback).
+// Default 1: the gate is the production path; build with -DKHG_AUDIO_VOICE_GATE=0
+// to restore the original loop.
+#ifndef KHG_AUDIO_VOICE_GATE
+#define KHG_AUDIO_VOICE_GATE 1
+#endif
+// Ambient-start scan cadence; 1 is the retail every-frame scan, 2 halves the
+// actor walk while active ambient voices still update every frame. Build with
+// -DKHG_AUDIO_AMBIENT_SCAN_INTERVAL=1 to restore the original scan.
+#ifndef KHG_AUDIO_AMBIENT_SCAN_INTERVAL
+#define KHG_AUDIO_AMBIENT_SCAN_INTERVAL 2
+#endif
+
 #define NUM_MUSIC_BUFFERS 4
 
 #define INVALID_SOURCE ((ALuint)-1)
@@ -67,6 +81,7 @@ class DLL_EXPORT UNOpenALAudioSubsystem : public UAudioSubsystem
 	virtual UBOOL PlaySound( AActor* Actor, INT Id, USound* Sound, FVector Location, FLOAT Volume, FLOAT Radius, FLOAT Pitch ) override;
 	virtual void NoteDestroy( AActor* Actor ) override;
 	virtual UBOOL GetLowQualitySetting() override { return false; };
+	virtual void MakeRenderThreadCurrent() override;
 #if defined(PLATFORM_ANDROID) || defined(UNREAL_ANDROID) || defined(__ANDROID__)
 	void AndroidSetSuspended( UBOOL bSuspended );
 #endif
@@ -80,6 +95,7 @@ private:
 	TArray<ALuint> Buffers;
 	INT NextId;
 	FCoords ListenerCoords;
+	FCoords LastListenerCoords;
 
 	ALuint ReverbEffect;
 	ALuint ReverbSlot;
@@ -129,11 +145,30 @@ private:
 		FLOAT Priority;
 		UBOOL Looping;
 		UBOOL BufferChanged = false;
+
+		// Last values actually handed to OpenAL. Update() only touches a source
+		// when one of these, the listener-relative flag, or the completion timer
+		// says it changed; alGetSourcei is reserved for the scheduled check.
+		FVector LastLocation = FVector(0,0,0);
+		FVector LastVelocity = FVector(0,0,0);
+		FLOAT LastVolume = 0.f;
+		FLOAT LastRadius = 0.f;
+		FLOAT LastPitch = 0.f;
+		UBOOL LastLooping = false;
+		UBOOL LastRelative = false;
+		UBOOL Dirty = true;
+		UBOOL SourcePlaying = true;
+		FLOAT EndTime = 0.f;
+		FLOAT NextCheckTime = 0.f;
 	} Voices[MAX_SOURCES];
+
+	BYTE LastSoundVolume = 127;
+	INT AmbientScanPhase = 0;
 
 	void InitReverbEffect();
 	void UpdateReverb( FPointRegion& Region );
 	void UpdateVoice( INT Num, const ENVoiceOp Op = NVOP_None );
+	void CommitVoice( INT Num );
 	void StopVoice( INT Num );
 	void PlayMusic();
 	void StopMusic();

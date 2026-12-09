@@ -109,6 +109,17 @@ public:
 	void Remove( INT Index, INT Count, INT ElementSize );
 
 	void Realloc( INT ElementSize );
+
+	// Grow capacity without changing Num(); used to make a read-mostly table
+	// stable for concurrent readers.
+	void Reserve( INT Count, INT ElementSize )
+	{
+		if( Count>ArrayMax )
+		{
+			ArrayMax = Count;
+			Realloc( ElementSize );
+		}
+	}
 protected:
 	FArray( INT InNum, INT ElementSize )
 	:	ArrayNum( InNum )
@@ -202,6 +213,10 @@ public:
 			Realloc( sizeof(T) );
 		}
 		unguardSlow;
+	}
+	void Reserve( INT Count )
+	{
+		FArray::Reserve( Count, sizeof(T) );
 	}
 	INT AddItem( const T& Item )
 	{

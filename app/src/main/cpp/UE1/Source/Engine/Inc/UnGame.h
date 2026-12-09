@@ -11,6 +11,16 @@
 	Unreal game engine.
 -----------------------------------------------------------------------------*/
 
+// Render-thread handoff. The render thread owns the whole draw/traversal/
+// recording path; the producer waits at the handoff so the mutable UE1 world
+// cannot be read while simulation writes it. A per-frame publish/done counter
+// makes the handoff explicit and reentrancy-safe.
+ENGINE_API void KhgRenderFrame( class UEngine* Engine, class UViewport* Viewport );
+ENGINE_API void KhgRenderThreadShutdown();
+// Wait until the render thread's deferred postprocess/submit/present tail has
+// finished. Producer-side window/swapchain mutation must call this first.
+ENGINE_API void KhgRenderTailWait();
+
 //
 // The Unreal game engine.
 //

@@ -85,6 +85,7 @@ public:
 
 	void ClearCache();
 
+
 	bool IsTextureArrayFull() const { return Textures.NextBindlessIndex + 4 > BindlessCount; }
 	int GetTextureArrayIndex(DWORD PolyFlags, CachedTexture* tex, bool clamp = false);
 
@@ -101,6 +102,8 @@ public:
 	// [KHG perf] Present set that samples the scene ColorBuffer directly (fast path that skips the
 	// ColorBuffer->PPImage blit when there is no MSAA resolve and no bloom). See BlitSceneToPostprocess.
 	VulkanDescriptorSet* GetPresentSetColorBuffer() { return Present.SetColorBuffer.get(); }
+	// Present set that samples the FXAA output (PPImage[1]).
+	VulkanDescriptorSet* GetPresentSetFXAA() { return Present.SetFXAA.get(); }
 	VulkanDescriptorSet* GetBloomPPImageSet() { return Bloom.PPImageSet.get(); }
 	VulkanDescriptorSet* GetBloomVTextureSet(int level) { return Bloom.VTextureSets[level].get(); }
 	VulkanDescriptorSet* GetBloomHTextureSet(int level) { return Bloom.HTextureSets[level].get(); }
@@ -158,6 +161,7 @@ private:
 		std::unique_ptr<VulkanDescriptorPool> Pool;
 		std::unique_ptr<VulkanDescriptorSet> Set;
 		std::unique_ptr<VulkanDescriptorSet> SetColorBuffer;   // [KHG perf] samples ColorBuffer directly (blit-skip fast path)
+		std::unique_ptr<VulkanDescriptorSet> SetFXAA;          // samples the FXAA output (PPImage[1])
 	} Present;
 
 	struct

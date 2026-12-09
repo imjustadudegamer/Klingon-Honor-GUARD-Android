@@ -1879,6 +1879,9 @@ void UNSDLViewport::SetModeCursor()
 void UNSDLViewport::UpdateWindow()
 {
 	guard(UNSDLViewport::UpdateViewportWindow);
+#if KHG_OVERLAP_TAIL
+	KhgRenderTailWait();
+#endif
 
 	// If not a window, exit.
 	if( hWnd==NULL || OnHold )
@@ -1919,6 +1922,9 @@ void UNSDLViewport::UpdateWindow()
 void UNSDLViewport::OpenWindow( void* InParentWindow, UBOOL Temporary, INT NewX, INT NewY, INT OpenX, INT OpenY )
 {
 	guard(UNSDLViewport::OpenWindow);
+#if KHG_OVERLAP_TAIL
+	KhgRenderTailWait();
+#endif
 	check(Actor);
 	check(!OnHold);
 	UBOOL DoRepaint=0, DoSetActive=0;
@@ -2323,6 +2329,9 @@ void UNSDLViewport::Unlock( UBOOL Blit )
 void UNSDLViewport::MakeCurrent()
 {
 	guard(UNSDLViewport::MakeCurrent);
+#if KHG_OVERLAP_TAIL
+	KhgRenderTailWait();
+#endif
 	Current = 1;
 	for( INT i=0; i<Client->Viewports.Num(); i++ )
 	{
@@ -2351,7 +2360,11 @@ void UNSDLViewport::Repaint()
 	UE1AndroidRefreshRuntimeMenuPatches();
 #endif
 	if( !OnHold && RenDev && SizeX && SizeY )
-		Client->Engine->Draw( this, 0 );
+	{
+		// The dedicated render thread owns traversal/recording; the producer
+		// waits at the handoff so the mutable world is not read concurrently.
+		KhgRenderFrame( Client->Engine, this );
+	}
 	unguard;
 }
 
@@ -2361,6 +2374,9 @@ void UNSDLViewport::Repaint()
 void UNSDLViewport::SetClientSize( INT NewX, INT NewY, UBOOL UpdateProfile )
 {
 	guard(UNSDLViewport::SetClientSize);
+#if KHG_OVERLAP_TAIL
+	KhgRenderTailWait();
+#endif
 
 	if( hWnd )
 	{
@@ -2721,6 +2737,12 @@ UBOOL UNSDLViewport::TickInput()
 					INT W = Ev.window.data1, H = Ev.window.data2;
 					if( W > 0 && H > 0 )
 					{
+#if KHG_OVERLAP_TAIL
+						// [KHG] The deferred present tail reads SizeX/SizeY for the
+						// present blit. A resize is rare, so finish the tail here
+						// instead of paying a blanket per-frame wait in Client::Tick.
+						KhgRenderTailWait();
+#endif
 						SizeX = W;
 						SizeY = H;
 					}
@@ -3987,7 +4009,7 @@ UBOOL UNSDLViewport::Exec( const char* Cmd, FOutputDevice* Out )
 			const char* Base = appBaseDir(); // e.g. <root>/System/
 			UEngine* Eng = Client ? Client->Engine : NULL;
 			// Play the active clip to completion (blocking): each advance decodes (audio = master clock) and renders one engine frame; UGameEngine::Draw composites into the console frame when SetComposite is on. Ends on EOF/skip.
-			#define KHG_FMV_PLAY_LOOP() do { while( UE1FMVAdvance() ) { if( Eng ) Eng->Draw( this, NULL, NULL ); SDL_Delay( 2 ); } } while(0)
+			#define KHG_FMV_PLAY_LOOP() do { while( UE1FMVAdvance() ) { if( Eng ) KhgRenderFrame( Eng, this ); SDL_Delay( 2 ); } } while(0)
 			for( INT i = 0; i < 5; ++i )
 			{
 				char File[256] = "";

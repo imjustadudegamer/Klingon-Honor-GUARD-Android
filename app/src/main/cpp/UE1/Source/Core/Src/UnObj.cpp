@@ -6,7 +6,9 @@
 		* Created by Tim Sweeney
 =============================================================================*/
 
-#include "CorePrivate.h" 
+#include "CorePrivate.h"
+#include "UnJobs.h"
+#include "UnLock.h"
 
 /*-----------------------------------------------------------------------------
 	Globals.
@@ -25,6 +27,9 @@ INT					FObjectManager::BeginLoadCount   = 0;
 UObject*			FObjectManager::AutoRegister     = NULL;
 UPackage*			FObjectManager::TransientPackage = NULL;
 UObject*			FObjectManager::ObjHash[4096];
+// Bucket-local locks: object-name lookups run on the producer, render thread and
+// job workers; only the bin being traversed is serialized.
+static FKhgSpinLock	GKhgObjHashLocks[64];
 TArray<UObject*>    FObjectManager::Objects;
 TArray<INT>         FObjectManager::Available;
 TArray<UObject*>	FObjectManager::Loaders;
@@ -102,6 +107,8 @@ void UObject::ShutdownAfterError()
 UBOOL UObject::IsValid()
 {
 	guard(UObject::IsValid);
+	if( IsValidFast() )
+		return 1;
 	if( (UPTRINT)this == 0 )
 	{
 		debugf( NAME_Warning, "NULL object" );
@@ -1051,8 +1058,11 @@ UObject* FObjectManager::FindObject( UClass* ObjectClass, UObject* InObjectPacka
 	if( ObjectName==NAME_None )
 		return NULL;
 
+	INT iHash = ObjectName.GetIndex() & (ARRAY_COUNT(ObjHash)-1);
+	FKhgSpinGuard HashLock( GKhgObjHashLocks[iHash & (ARRAY_COUNT(GKhgObjHashLocks)-1)] );
+
 	// Find in the specified package.
-	for( UObject* Hash=ObjHash[ObjectName.GetIndex() & (ARRAY_COUNT(ObjHash)-1)]; Hash!=NULL; Hash=Hash->HashNext )
+	for( UObject* Hash=ObjHash[iHash]; Hash!=NULL; Hash=Hash->HashNext )
 	{
 		if
 		(	(Hash->GetFName()==ObjectName)
@@ -1063,7 +1073,7 @@ UObject* FObjectManager::FindObject( UClass* ObjectClass, UObject* InObjectPacka
 	if( InObjectPackage==ANY_PACKAGE )
 	{
 		// Find in any package.
-		for( UObject* Hash=ObjHash[ObjectName.GetIndex() & (ARRAY_COUNT(ObjHash)-1)]; Hash!=NULL; Hash=Hash->HashNext )
+		for( UObject* Hash=ObjHash[iHash]; Hash!=NULL; Hash=Hash->HashNext )
 		{
 			if
 			(	(Hash->GetFName()==ObjectName)
@@ -2550,8 +2560,13 @@ FName FObjectManager::MakeUniqueObjectName( UObject* Parent, UClass* Class )
 void FObjectManager::HashObject( UObject* Obj )
 {
 	guard(FObjectManager::HashObject);
+	INT iHash = Obj->GetHash();
+	FKhgSpinGuard HashLock( GKhgObjHashLocks[iHash & (ARRAY_COUNT(GKhgObjHashLocks)-1)] );
+	// Ownership check, release included: a job may read the object table but
+	// never allocate/register/rename during the parallel phase.
+	if( KhgInJobPhase() || KhgIsJobWorker() )
+		appErrorf( "FObjectManager::HashObject from a parallel job (%s)", Obj ? Obj->GetName() : "NULL" );
 
-	INT iHash      = Obj->GetHash();
 	Obj->HashNext  = ObjHash[iHash];
 	ObjHash[iHash] = Obj;
 
@@ -2564,8 +2579,11 @@ void FObjectManager::HashObject( UObject* Obj )
 void FObjectManager::UnhashObject( UObject* Obj )
 {
 	guard(FObjectManager::UnhashObject);
+	if( KhgInJobPhase() || KhgIsJobWorker() )
+		appErrorf( "FObjectManager::UnhashObject from a parallel job" );
 
 	INT       iHash   = Obj->GetHash();
+	FKhgSpinGuard HashLock( GKhgObjHashLocks[iHash & (ARRAY_COUNT(GKhgObjHashLocks)-1)] );
 	UObject** Hash    = &ObjHash[iHash];
 	INT       Removed = 0;
 	while( *Hash != NULL )
@@ -2596,6 +2614,8 @@ void FObjectManager::UnhashObject( UObject* Obj )
 void FObjectManager::AddObject( UObject* Obj, INT Index )
 {
 	guard(FObjectManager::AddObject);
+	if( KhgInJobPhase() || KhgIsJobWorker() )
+		appErrorf( "FObjectManager::AddObject from a parallel job" );
 
 	// Find an available index.
 	if( Index==INDEX_NONE )

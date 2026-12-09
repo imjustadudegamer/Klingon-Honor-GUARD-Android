@@ -13,6 +13,8 @@ RenderPassManager::RenderPassManager(UVulkanRenderDevice* renderer) : renderer(r
 	CreateSceneBindlessPipelineLayout();
 	CreatePostprocessRenderPass();
 	CreatePresentPipelineLayout();
+	CreateFXAAPipelineLayout();
+	CreateFXAAPipeline();
 	CreateScreenshotPipeline();
 	CreateBloomPipelineLayout();
 	CreateBloomPipeline();
@@ -108,6 +110,31 @@ void RenderPassManager::CreatePresentPipelineLayout()
 		.AddPushConstantRange(VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PresentPushConstants))
 		.DebugName("PresentPipelineLayout")
 		.Create(renderer->Device.get());
+}
+
+void RenderPassManager::CreateFXAAPipelineLayout()
+{
+	FXAA.PipelineLayout = PipelineLayoutBuilder()
+		.AddSetLayout(renderer->DescriptorSets->GetPresentLayout())
+		.AddPushConstantRange(VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(FXAAPushConstants))
+		.DebugName("FXAAPipelineLayout")
+		.Create(renderer->Device.get());
+}
+
+void RenderPassManager::CreateFXAAPipeline()
+{
+#if KHG_FXAA
+	FXAA.Pipeline = GraphicsPipelineBuilder()
+		.Cache(PipelineCache.get())
+		.AddVertexShader(renderer->Shaders->Postprocess.VertexShader.get())
+		.AddFragmentShader(renderer->Shaders->Postprocess.FXAA.get())
+		.AddDynamicState(VK_DYNAMIC_STATE_VIEWPORT)
+		.AddDynamicState(VK_DYNAMIC_STATE_SCISSOR)
+		.Layout(FXAA.PipelineLayout.get())
+		.RenderPass(Postprocess.RenderPass.get())
+		.DebugName("FXAAPipeline")
+		.Create(renderer->Device.get());
+#endif
 }
 
 void RenderPassManager::CreateBloomPipelineLayout()

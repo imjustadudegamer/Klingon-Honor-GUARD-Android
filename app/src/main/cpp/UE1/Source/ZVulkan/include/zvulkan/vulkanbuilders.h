@@ -501,6 +501,12 @@ private:
 	const char* debugName = nullptr;
 };
 
+// 1 = inline barrier storage for the common <=8-image barrier; upload barriers
+// that exceed it spill to the heap vector. 0 = the original vectors.
+#ifndef KHG_VK_INLINE_BARRIER
+#define KHG_VK_INLINE_BARRIER 1
+#endif
+
 class PipelineBarrier
 {
 public:
@@ -515,10 +521,30 @@ public:
 	void Execute(VulkanCommandBuffer *commandBuffer, VkPipelineStageFlags srcStageMask, VkPipelineStageFlags dstStageMask, VkDependencyFlags dependencyFlags = 0);
 
 private:
+	void PushMemoryBarrier(const VkMemoryBarrier& barrier);
+	void PushBufferBarrier(const VkBufferMemoryBarrier& barrier);
+	void PushImageBarrier(const VkImageMemoryBarrier& barrier);
+
 	std::vector<VkMemoryBarrier> memoryBarriers;
 	std::vector<VkBufferMemoryBarrier> bufferMemoryBarriers;
 	std::vector<VkImageMemoryBarrier> imageMemoryBarriers;
+
+#if KHG_VK_INLINE_BARRIER
+	enum { MaxMemoryBarriers = 4, MaxBufferBarriers = 8, MaxImageBarriers = 8 };
+	VkMemoryBarrier memoryInline[MaxMemoryBarriers];
+	VkBufferMemoryBarrier bufferInline[MaxBufferBarriers];
+	VkImageMemoryBarrier imageInline[MaxImageBarriers];
+	int memoryCount = 0;
+	int bufferCount = 0;
+	int imageCount = 0;
+#endif
 };
+
+// 1 = inline submit storage (no per-frame vector allocation); 0 = the original
+// heap vectors. The KHG frame path needs at most 3 waits, 2 signals, 1 buffer.
+#ifndef KHG_VK_INLINE_SUBMIT
+#define KHG_VK_INLINE_SUBMIT 1
+#endif
 
 class QueueSubmit
 {
@@ -532,10 +558,21 @@ public:
 
 private:
 	VkSubmitInfo submitInfo = {};
+#if KHG_VK_INLINE_SUBMIT
+	enum { MaxWaits = 8, MaxSignals = 4, MaxBuffers = 2 };
+	VkSemaphore waitSemaphores[MaxWaits];
+	VkPipelineStageFlags waitStages[MaxWaits];
+	VkSemaphore signalSemaphores[MaxSignals];
+	VkCommandBuffer commandBuffers[MaxBuffers];
+	int waitCount = 0;
+	int signalCount = 0;
+	int commandBufferCount = 0;
+#else
 	std::vector<VkSemaphore> waitSemaphores;
 	std::vector<VkPipelineStageFlags> waitStages;
 	std::vector<VkSemaphore> signalSemaphores;
 	std::vector<VkCommandBuffer> commandBuffers;
+#endif
 };
 
 class WriteDescriptors
@@ -548,6 +585,8 @@ public:
 	WriteDescriptors& AddCombinedImageSampler(VulkanDescriptorSet* descriptorSet, int binding, int arrayIndex, VulkanImageView* view, VulkanSampler* sampler, VkImageLayout imageLayout);
 	WriteDescriptors& AddAccelerationStructure(VulkanDescriptorSet* descriptorSet, int binding, VulkanAccelerationStructure* accelStruct);
 	void Execute(VulkanDevice *device);
+	bool Empty() const { return writes.empty(); }
+	void Clear() { writes.clear(); writeExtraCount = 0; }
 
 private:
 	struct WriteExtra
@@ -558,8 +597,17 @@ private:
 		VkWriteDescriptorSetAccelerationStructureKHR accelStruct;
 	};
 
+	WriteExtra* NextExtra()
+	{
+		if (writeExtraCount < writeExtras.size())
+			return writeExtras[writeExtraCount++].get();
+		writeExtras.push_back(std::make_unique<WriteExtra>());
+		return writeExtras[writeExtraCount++].get();
+	}
+
 	std::vector<VkWriteDescriptorSet> writes;
 	std::vector<std::unique_ptr<WriteExtra>> writeExtras;
+	size_t writeExtraCount = 0;
 };
 
 class BufferTransfer

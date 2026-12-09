@@ -100,13 +100,13 @@ CORE_API extern FMemStack				GMem;
 CORE_API extern FOutputDevice*			GLogHook;
 CORE_API extern FExec*					GExecHook;
 CORE_API extern USystem*				GSys;
-CORE_API extern UProperty*				GProperty;
-CORE_API extern DWORD*					GBoolAddr;
+CORE_API extern thread_local UProperty*	GProperty;   // per-thread script VM state
+CORE_API extern thread_local DWORD*		GBoolAddr;    // per-thread script VM state
 CORE_API extern char				    GErrorHist[4096];
 CORE_API extern char                    GComputerName[32];
 CORE_API extern	DOUBLE					GSecondsPerCycle;
 CORE_API extern SQWORD					GTicks;
-CORE_API extern INT                     GScriptCycles;
+CORE_API extern thread_local INT        GScriptCycles; // per-thread script timing
 CORE_API extern DWORD					GPageSize;
 CORE_API extern DWORD					GProcessorCount;
 CORE_API extern DWORD					GPhysicalMemory;
@@ -120,7 +120,7 @@ CORE_API extern UBOOL					GIsSlowTask;
 CORE_API extern UBOOL					GIsGuarded;
 CORE_API extern UBOOL					GIsRequestingExit;
 CORE_API extern UBOOL					GIsStrict;
-CORE_API extern UBOOL					GScriptEntryTag;
+CORE_API extern thread_local UBOOL		GScriptEntryTag; // per-thread reentrancy depth
 CORE_API extern UBOOL					GNoAutoReplace;
 CORE_API extern FConfigCache	GConfigCache;
 
@@ -236,4 +236,37 @@ CORE_API TArray<FString> appFindFiles( const char* Spec );
 /*-----------------------------------------------------------------------------
 	The End.
 -----------------------------------------------------------------------------*/
-#endif
+
+CORE_API void KhgSetPresentUsesFIFO( int UsesFIFO );
+CORE_API int  KhgPresentUsesFIFO();
+
+/*-----------------------------------------------------------------------------
+	[KHG] Frame pacing clock and deadline wait.
+
+	The frame budget, the deadline the pacer sleeps to, the spin's exit test and
+	the measured period all read this one clock (CLOCK_MONOTONIC, microseconds),
+	so the quantity that is paced is the quantity that is measured. usleep /
+	SDL_Delay round to whole milliseconds, which is 6% of a 60 Hz period and
+	shows up directly as p99 jitter.
+-----------------------------------------------------------------------------*/
+CORE_API unsigned long long KhgMonoUsec();
+CORE_API void KhgSleepUntilUsec( unsigned long long DeadlineUsec );
+
+/*-----------------------------------------------------------------------------
+	[KHG] Last completed present's blocking time, published by the backend.
+
+	AcquireUsec is the time vkAcquireNextImageKHR actually blocked (the
+	compositor holding every presentable image) and PresentUsec the queue
+	present. The engine-side pacer uses the acquire block to see that the
+	display already paced this frame and stands its own wait down instead of
+	paying a second one.
+-----------------------------------------------------------------------------*/
+// Scheduling class for the calling thread (-8 render / -4 game). Returns 1 when
+// the kernel accepted it, 0 when it refused (no privilege): the caller keeps the
+// inherited priority either way.
+CORE_API int KhgSetCurrentThreadNice( int Nice );
+
+CORE_API void KhgPublishPresentBlockUsec( unsigned long long AcquireUsec, unsigned long long PresentUsec );
+CORE_API void KhgPresentBlockUsec( unsigned long long& AcquireUsec, unsigned long long& PresentUsec );
+
+#endif // _INC_CORE

@@ -1,11 +1,17 @@
 
 #include "Precomp.h"
 #include "DescriptorSetManager.h"
+#include "UnJobs.h"
 #include "UVulkanRenderDevice.h"
 #include "CachedTexture.h"
 
 DescriptorSetManager::DescriptorSetManager(UVulkanRenderDevice* renderer) : renderer(renderer)
 {
+	// The per-combo set cache is append-only; reserve the common map working
+	// set so a level load does not rehash/fault in the middle of a frame.
+	Compat.Sets.reserve( 2048 );
+	Compat.Pools.reserve( 32 );
+	Compat.Cache.reserve( 2048 );
 	// [KHG compat] Only build the descriptor infrastructure for the SELECTED path. On a GPU without
 	// descriptor indexing we must NOT create the bindless UpdateAfterBind array at all — build the small
 	// fixed 4-binding compatibility layout instead.
@@ -25,7 +31,7 @@ DescriptorSetManager::~DescriptorSetManager()
 
 void DescriptorSetManager::ClearCache()
 {
-	Textures.WriteBindless = WriteDescriptors();
+	Textures.WriteBindless.Clear();
 	Textures.NextBindlessIndex = 0;
 	ClearCompatCache();
 }
@@ -163,10 +169,20 @@ int DescriptorSetManager::GetTextureArrayIndex(DWORD PolyFlags, CachedTexture* t
 	return index;
 }
 
+// 1 = skip the descriptor update when no bindless writes accumulated since the
+// last frame; 0 = unconditional Execute + reset (fallback).
+#ifndef KHG_VK_BINDLESS_DIRTY
+#define KHG_VK_BINDLESS_DIRTY 1
+#endif
+
 void DescriptorSetManager::UpdateBindlessSet()
 {
+#if KHG_VK_BINDLESS_DIRTY
+	if( Textures.WriteBindless.Empty() )
+		return;
+#endif
 	Textures.WriteBindless.Execute(renderer->Device.get());
-	Textures.WriteBindless = WriteDescriptors();
+	Textures.WriteBindless.Clear();
 }
 
 void DescriptorSetManager::CreateBindlessTextureSet()
@@ -237,12 +253,13 @@ void DescriptorSetManager::CreatePresentLayout()
 void DescriptorSetManager::CreatePresentSet()
 {
 	Present.Pool = DescriptorPoolBuilder()
-		.AddPoolSize(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4)   // 2 bindings x 2 sets (PPImage + ColorBuffer)
-		.MaxSets(2)
+		.AddPoolSize(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6)   // 2 bindings x 3 sets (PPImage + ColorBuffer + FXAA)
+		.MaxSets(3)
 		.DebugName("PresentPool")
 		.Create(renderer->Device.get());
 	Present.Set = Present.Pool->allocate(Present.Layout.get());
 	Present.SetColorBuffer = Present.Pool->allocate(Present.Layout.get());
+	Present.SetFXAA = Present.Pool->allocate(Present.Layout.get());
 }
 
 void DescriptorSetManager::CreateBloomLayout()
@@ -282,6 +299,8 @@ void DescriptorSetManager::UpdateFrameDescriptors()
 	// [KHG perf] Second present set that samples the scene ColorBuffer directly (blit-skip fast path).
 	write.AddCombinedImageSampler(Present.SetColorBuffer.get(), 0, textures->Scene->ColorBufferView.get(), samplers->PPLinearClamp.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	write.AddCombinedImageSampler(Present.SetColorBuffer.get(), 1, textures->DitherImageView.get(), samplers->PPNearestRepeat.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	write.AddCombinedImageSampler(Present.SetFXAA.get(), 0, textures->Scene->PPImageView[1].get(), samplers->PPLinearClamp.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	write.AddCombinedImageSampler(Present.SetFXAA.get(), 1, textures->DitherImageView.get(), samplers->PPNearestRepeat.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	for (int level = 0; level < NumBloomLevels; level++)
 	{
 		write.AddCombinedImageSampler(GetBloomHTextureSet(level), 0, textures->Scene->BloomBlurLevels[level].HTextureView.get(), samplers->PPLinearClamp.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

@@ -22,6 +22,7 @@ OUT="$(mktemp -d)"
 "$GLSLC" --target-env=vulkan1.0 -DALPHATEST -fshader-stage=frag "$HERE/SceneCompat.frag" -o "$OUT/SceneCompat.frag.masked.spv"
 "$GLSLC" --target-env=vulkan1.1 -fshader-stage=vert "$HERE/PPStep.vert" -o "$OUT/PPStep.vert.spv"
 "$GLSLC" --target-env=vulkan1.1 -fshader-stage=frag "$HERE/Present.frag" -o "$OUT/Present.frag.spv"
+"$GLSLC" --target-env=vulkan1.1 -fshader-stage=frag "$HERE/FXAA.frag" -o "$OUT/FXAA.frag.spv"
 "$GLSLC" --target-env=vulkan1.1 -fshader-stage=frag "$HERE/BloomExtract.frag" -o "$OUT/BloomExtract.frag.spv"
 "$GLSLC" --target-env=vulkan1.1 -fshader-stage=frag "$HERE/BloomCombine.frag" -o "$OUT/BloomCombine.frag.spv"
 "$GLSLC" --target-env=vulkan1.1 -DBLUR_VERTICAL -fshader-stage=frag "$HERE/Blur.frag" -o "$OUT/BlurV.frag.spv"
@@ -46,6 +47,7 @@ o3=["// [KHG] Auto-generated from Shaders/Scene.{vert,frag} via glslc (NDK 27, v
    emit(out_dir+"/SceneCompat.frag.masked.spv","g_SceneCompatFragMaskedSpv"),"",
    emit(out_dir+"/PPStep.vert.spv","g_PPStepVertSpv"),"",
    emit(out_dir+"/Present.frag.spv","g_PresentFragSpv"),"",
+   emit(out_dir+"/FXAA.frag.spv","g_FXAASpv"),"",
    emit(out_dir+"/BloomExtract.frag.spv","g_BloomExtractSpv"),"",
    emit(out_dir+"/BloomCombine.frag.spv","g_BloomCombineSpv"),"",
    emit(out_dir+"/BlurV.frag.spv","g_BlurVSpv"),"",

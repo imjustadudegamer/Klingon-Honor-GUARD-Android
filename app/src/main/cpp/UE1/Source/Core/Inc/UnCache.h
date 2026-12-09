@@ -6,6 +6,30 @@
 		* Created by Tim Sweeney.
 ===============================================================================*/
 
+// Default 2: walk the cache item list every second engine tick (the Time counter
+// still advances every tick). -DKHG_CACHE_TICK_INTERVAL=1 is the A/B build
+// value; release has no live override.
+#ifndef KHG_CACHE_TICK_INTERVAL
+#define KHG_CACHE_TICK_INTERVAL 2
+#endif
+
+// 1 = Get/Create/Tick/Flush serialize on the cache mutex, which lets render
+// workers use the cache (the mesh-frame job does). 0 = the original lock-free
+// single-thread cache, for a build that turns the worker pool off.
+#ifndef KHG_CACHE_THREADSAFE
+#define KHG_CACHE_THREADSAFE 1
+#endif
+
+// Bucket-local concurrency: Get/Unlock take one shard; the rare structural
+// operations (Create/Flush/Tick/CheckState) take all shards in ascending order.
+#ifndef KHG_CACHE_SHARDS
+#define KHG_CACHE_SHARDS 64
+#endif
+
+#if KHG_CACHE_THREADSAFE
+#include <mutex>
+#endif
+
 /*-----------------------------------------------------------------------------
 	FMemCache.
 -----------------------------------------------------------------------------*/
@@ -25,16 +49,9 @@ public:
 	{
 	public:
 		friend class FMemCache;
-		void Unlock()
-		{
-#if CHECK_ALL
-			if( this == NULL )
-				appError( "Unlock: Null cache item" );
-			if( Cost < COST_INFINITE )
-				appErrorf( "Unlock: Item %08X.%08X is not locked", (DWORD)(Id>>32), (DWORD)Id );
-#endif
-			Cost -= COST_INFINITE;
-		}
+		// Defined after FMemCache (it needs UnlockItem). The owning cache
+		// decrements Cost under the item's shard lock.
+		void Unlock();
 		QWORD GetId()
 		{
 			return Id;
@@ -68,10 +85,11 @@ public:
 		FCacheItem*	LinearNext;		// Next cache item in linear list, or NULL if last.
 		FCacheItem*	LinearPrev;		// Previous cache item in linear list, or NULL if first.
 		FCacheItem*	HashNext;		// Next cache item in hash table, or NULL if last.
+		FMemCache*	Owner;			// cache that owns this item (for shard Unlock)
 	};
 
 	// FMemCache interface.
-	FMemCache() {Initialized=0;}
+	FMemCache() {Initialized=0; TickInterval=KHG_CACHE_TICK_INTERVAL; TickSkip=0;}
     void Init( INT BytesToAllocate, INT MaxItems, void* Start=NULL, INT SegSize=0 );
 	void Exit( INT FreeMemory );
 	void Flush( QWORD Id=0, DWORD Mask=~0, UBOOL IgnoreLocked=0 );
@@ -90,22 +108,19 @@ public:
 	BYTE* Get( QWORD Id, FCacheItem*& Item, INT Alignment=DEFAULT_ALIGNMENT )
 	{	
 		guardSlow(FMemCache::Get);
+		DWORD Hash = GHash( (DWORD)Id );
+#if KHG_CACHE_THREADSAFE
+		std::lock_guard<std::recursive_mutex> CacheLock( CacheShards[Hash & (KHG_CACHE_SHARDS-1)] );
+#endif
 		clockSlow(GetCycles);
 		NumGets++;
-		if( Id==MruId )
-		{
-			Item = MruItem;
-			MruItem->Cost += COST_INFINITE;
-			return Align( MruItem->Data, Alignment );
-		}
-		for( FCacheItem* HashItem=HashItems[GHash(Id)]; HashItem; HashItem=HashItem->HashNext )
+		for( FCacheItem* HashItem=HashItems[Hash]; HashItem; HashItem=HashItem->HashNext )
 		{
 			if( HashItem->Id == Id )
 			{
 				// Set the item, lock it, and return its data.
-				MruId			= Id;
-				MruItem			= HashItem;
 				Item            = HashItem;
+				HashItem->Owner = this;
 				HashItem->Time  = Time;
 				HashItem->Cost += COST_INFINITE;
 				unclockSlow(GetCycles);
@@ -117,6 +132,12 @@ public:
 		unguardSlow;
 	}
 
+#if KHG_CACHE_THREADSAFE
+	// Decrement Cost under the item's bucket shard. Called by
+	// FCacheItem::Unlock after the caller is done with the data.
+	void UnlockItem( FCacheItem* Item );
+#endif
+
 private:
 	// Constants.
 	enum {COST_INFINITE=0x1000000};
@@ -126,8 +147,8 @@ private:
 	// Variables.
 	INT Initialized;
 	INT Time;
-	QWORD MruId;
-	FCacheItem* MruItem;
+	INT TickInterval;	// 1 = original every-tick traversal; >1 = throttled walk (default 2).
+	INT TickSkip;
 
 	// Stats.
 	INT NumGets,NumCreates,CreateCycles,GetCycles,TickCycles;
@@ -170,6 +191,23 @@ private:
 	FCacheItem *UnusedItemMemory;
 	BYTE       *CacheMemory;
 
+#if KHG_CACHE_THREADSAFE
+	// Get/Unlock take one bucket shard. Create/Flush/Tick/CheckState take all
+	// shards in ascending order. Recursive so the out-of-space error path can
+	// call Exec() while Create() still owns all shards.
+	std::recursive_mutex CacheShards[KHG_CACHE_SHARDS];
+
+	struct FAllShardLock
+	{
+		std::unique_lock<std::recursive_mutex> Locks[KHG_CACHE_SHARDS];
+		explicit FAllShardLock( FMemCache& C )
+		{
+			for( INT i=0; i<KHG_CACHE_SHARDS; i++ )
+				Locks[i] = std::unique_lock<std::recursive_mutex>( C.CacheShards[i] );
+		}
+	};
+#endif
+
 	// State checking.
 	void ConditionalCheckState()
 	{
@@ -179,6 +217,35 @@ private:
 	}
 	friend class FCacheItem;
 };
+
+#if KHG_CACHE_THREADSAFE
+inline void FMemCache::FCacheItem::Unlock()
+{
+#if CHECK_ALL
+	if( this == NULL )
+		appError( "Unlock: Null cache item" );
+	if( Cost < COST_INFINITE )
+		appErrorf( "Unlock: Item %08X.%08X is not locked", (DWORD)(Id>>32), (DWORD)Id );
+#endif
+	if( Owner )
+	{
+		Owner->UnlockItem( this );
+		return;
+	}
+	Cost -= COST_INFINITE;
+}
+#else
+inline void FMemCache::FCacheItem::Unlock()
+{
+#if CHECK_ALL
+	if( this == NULL )
+		appError( "Unlock: Null cache item" );
+	if( Cost < COST_INFINITE )
+		appErrorf( "Unlock: Item %08X.%08X is not locked", (DWORD)(Id>>32), (DWORD)Id );
+#endif
+	Cost -= COST_INFINITE;
+}
+#endif
 
 // Global scope.
 typedef FMemCache::FCacheItem FCacheItem;

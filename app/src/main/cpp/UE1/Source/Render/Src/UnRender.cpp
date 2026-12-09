@@ -7,6 +7,8 @@
 =============================================================================*/
 
 #include "RenderPrivate.h"
+#include "UnJobs.h"
+#include "UnJobs.h"
 
 /*-----------------------------------------------------------------------------
 	Globals.
@@ -31,6 +33,7 @@ DWORD 								URender::Stamp;
 FMemStack							URender::VectorMem;
 URender::FStampedPoint*				URender::PointCache;
 URender::FDynamicsCache*			URender::DynamicsCache;
+URender::FNodeDotCache*			URender::NodeDotCache;
 INT									URender::NumDynLightSurfs;
 INT									URender::NumDynLightLeaves;
 INT									URender::MaxSurfLights;
@@ -40,6 +43,88 @@ FVolActorLink**						URender::LeafLights=NULL;
 INT									URender::DynLightSurfs[MAX_DYN_LIGHT_SURFS];
 INT									URender::DynLightLeaves[MAX_DYN_LIGHT_LEAVES];
 
+// 1 = reuse the primary texture's FTextureInfo for repeated surfaces of the
+// same texture in one frame (the sorted solid pass groups them). 0 = call
+// UTexture::GetInfo for every surface, the original path.
+#ifndef KHG_RENDER_TEXINFO_CACHE
+#define KHG_RENDER_TEXINFO_CACHE 1
+#endif
+
+// 1 = precompute UMesh::GetFrame for visible mesh sprites on the job pool into
+// a per-sprite buffer before the draw pass. 0 = every DrawMesh calls GetFrame
+// on the render thread exactly as before.
+#ifndef KHG_MESH_JOB
+#define KHG_MESH_JOB 1
+#endif
+
+#if KHG_MESH_JOB
+// One budget for the whole scene tree, not per child frame: mirrors/portals
+// recurse through DrawFrame and each child would otherwise get its own 8 MB.
+static INT KhgMeshJobBudget = 8 * 1024 * 1024;
+
+namespace
+{
+	struct FKhgMeshFrameJob
+	{
+		FSceneNode*		Frame;
+		FDynamicSprite** Sprites;
+		INT				Count;
+	};
+
+	void KhgMeshFrameRange( INT Begin, INT End, void* User )
+	{
+		FKhgMeshFrameJob* Job = (FKhgMeshFrameJob*)User;
+		for( INT i = Begin; i < End; i++ )
+		{
+			FDynamicSprite* Sprite = Job->Sprites[i];
+			AActor* Actor = Sprite ? Sprite->Actor : NULL;
+			UMesh* Mesh = Actor ? Actor->Mesh : NULL;
+			if( !Mesh || !Sprite->MeshVerts || Sprite->MeshVertCount < Mesh->FrameVerts )
+				continue;
+			UBOOL bWire = Job->Frame->Viewport->IsOrtho() || Job->Frame->Viewport->Actor->RendMap == REN_Wire;
+			Mesh->GetFrame( &Sprite->MeshVerts->Point, sizeof(FTransTexture), bWire ? GMath.UnitCoords : Job->Frame->Coords, Actor );
+		}
+	}
+
+	void KhgPrecomputeMeshFrames( FSceneNode* Frame )
+	{
+		if( !Frame->Sprite || !KhgJobsEnabled() )
+			return;
+
+		INT Count = 0;
+		for( FDynamicSprite* Sprite = Frame->Sprite; Sprite; Sprite = Sprite->RenderNext )
+			if( Sprite->Actor && Sprite->Actor->DrawType == DT_Mesh && Sprite->Actor->Mesh )
+				Count++;
+		if( Count <= 1 )
+			return;
+
+		FDynamicSprite** List = new( GMem, Count )FDynamicSprite*;
+		INT Num = 0;
+		INT Budget = KhgMeshJobBudget;
+		for( FDynamicSprite* Sprite = Frame->Sprite; Sprite; Sprite = Sprite->RenderNext )
+		{
+			AActor* Actor = Sprite->Actor;
+			UMesh* Mesh = Actor ? Actor->Mesh : NULL;
+			if( !Mesh || Actor->DrawType != DT_Mesh || Mesh->FrameVerts <= 0 )
+				continue;
+			INT Bytes = Mesh->FrameVerts * (INT)sizeof(FTransTexture);
+			if( Bytes <= 0 || Bytes > Budget )
+				continue;
+			Sprite->MeshVerts     = New<FTransTexture>( GMem, Mesh->FrameVerts );
+			Sprite->MeshVertCount = Mesh->FrameVerts;
+			List[Num++] = Sprite;
+			Budget -= Bytes;
+		}
+		KhgMeshJobBudget = Budget;
+		if( Num <= 1 )
+			return;
+
+		FKhgMeshFrameJob Job = { Frame, List, Num };
+		KhgParallelFor( 0, Num, 8, KhgMeshFrameRange, &Job );
+	}
+}
+#endif
+
 // Optimization globals.
 INT         GFrameStamp=0;
 FSceneNode* GFrame;
@@ -47,6 +132,7 @@ FBspNode*   GNodes;
 FBspSurf*   GSurfs;
 FVert*      GVerts;
 FVector*    GPoints;
+FVector     GOrigin;
 
 /*-----------------------------------------------------------------------------
 	URender init & exit.
@@ -101,6 +187,8 @@ void URender::Init( UEngine* InEngine )
 	PointCache		= new FStampedPoint [MAX_POINTS];
 	DynamicsCache   = new FDynamicsCache[MAX_NODES];
 	appMemset( DynamicsCache, 0, MAX_NODES * sizeof(FDynamicsCache) );
+	NodeDotCache    = new FNodeDotCache[MAX_NODES];
+	appMemset( NodeDotCache, 0, MAX_NODES * sizeof(FNodeDotCache) );
 
 	GCache.Flush();
 
@@ -128,6 +216,7 @@ void URender::Destroy()
 
 	delete PointCache;
 	delete DynamicsCache;
+	delete[] NodeDotCache;
 	if( SurfLights ) appFree(SurfLights);
 	if( LeafLights ) appFree(LeafLights);
 
@@ -149,7 +238,7 @@ enum {STAT_Y = 16};
 void URender::DrawStats( FSceneNode* Frame )
 {
 	guard(URender::DrawStats);
-	ThisEndTime      = appCycles();
+	ThisEndTime      = appFrameCycles();
 	DWORD FrameTime  = ThisEndTime - LastEndTime;
 	DWORD RenderTime = ThisEndTime - ThisStartTime;
 	char TempStr[256];
@@ -387,7 +476,7 @@ void URender::PreRender( FSceneNode* Frame )
 	// Init stats.
 	STAT(appMemset(&GStat,0,sizeof(GStat)));
 	LastEndTime   = ThisEndTime;
-	ThisStartTime = appCycles();
+	ThisStartTime = appFrameCycles();
 
 	// Init counts.
 	NodesDraw		= 0;
@@ -1249,6 +1338,17 @@ void Traverse( FSceneNode* Frame, INT iNode )
 		Traverse( Frame, Node->iChild[1-IsFront] );	
 }
 
+FLOAT URender::NodeDot( INT iNode )
+{
+	FNodeDotCache& E = NodeDotCache[iNode];
+	if( E.Stamp != Stamp )
+	{
+		E.Dot   = GNodes[iNode].Plane.PlaneDot( GOrigin );
+		E.Stamp = Stamp;
+	}
+	return E.Dot;
+}
+
 void URender::OccludeBsp( FSceneNode* Frame )
 {
 	UModel*				Model;
@@ -1317,8 +1417,12 @@ void URender::OccludeBsp( FSceneNode* Frame )
 	// Start clocking stats.
 	STAT(uclock(GStat.OcclusionTime));
 
-	// Init temporary caches.
-	Stamp++;
+	// Init temporary caches. Clear the per-node side cache on the rare stamp wrap.
+	if( ++Stamp == 0 )
+	{
+		appMemset( NodeDotCache, 0, MAX_NODES * sizeof(FNodeDotCache) );
+		Stamp = 1;
+	}
 
 	// Init.
 	UViewport* Viewport = Frame->Viewport;
@@ -1326,12 +1430,20 @@ void URender::OccludeBsp( FSceneNode* Frame )
 	TempDrawList		= new(GMem)FBspDrawList;
 	AllPolyDrawLists    = new(GMem,MEM_Zeroed,Model->Surfs->Max())FBspDrawList*;
 	Origin				= Frame->Coords.Origin;
+	GOrigin				= Origin;
 	iViewZone			= Frame->ZoneNumber;
 	ViewZoneMask		= iViewZone ? ~0 : 0;
 	NumActiveZones      = 1;
 	ActiveZones[0]      = iViewZone;
 	ActiveZoneMask		= ((QWORD)1) << iViewZone;
-	IsVolumetric        = RenDev->VolumetricLighting && RenDev->SupportsFogMaps && Viewport->Actor->Region.Zone->bFogZone;
+	// Proven per-model skips: each bit is a property of the serialized BSP (see
+	// UModel::GetKhgCaps). Unknown/disabled caps leave every check in place.
+	const DWORD KhgCaps           = Model->GetKhgCaps();
+	const UBOOL KhgSingleZone     = (KhgCaps & UModel::KHG_CAP_SINGLE_ZONE) != 0;
+	const UBOOL KhgNoPortals      = (KhgCaps & UModel::KHG_CAP_NO_PORTALS) != 0;
+	const UBOOL KhgNoRenderBounds = (KhgCaps & UModel::KHG_CAP_NO_RENDER_BOUNDS) != 0;
+	const UBOOL KhgNoSkyZones     = (KhgCaps & UModel::KHG_CAP_NO_SKY_ZONES) != 0;
+	IsVolumetric        = RenDev->VolumetricLighting && RenDev->SupportsFogMaps && !(KhgCaps & UModel::KHG_CAP_NO_FOG_ZONES) && Viewport->Actor->Region.Zone->bFogZone;
 	PolyFlagMask        = (Viewport->Actor->ShowFlags & SHOW_PlayerCtrl) ? ~0 : ~PF_Invisible;
 	ExtraPolyFlags		= Viewport->ExtraPolyFlags;
 	FirstVolumetric		= NULL;
@@ -1386,8 +1498,8 @@ void URender::OccludeBsp( FSceneNode* Frame )
 		// Pass 1: Process node for the first time and optionally recurse with front node.
 		if( Pass==PASS_Front )
 		{
-			// Zone mask rejection.
-			if( iViewZone && !(Node->ZoneMask & ActiveZoneMask))
+			// Zone mask rejection. A one-zone model cannot reject on zone.
+			if( !KhgSingleZone && iViewZone && !(Node->ZoneMask & ActiveZoneMask))
 			{
 				// Use pure zone rejection.
 				STAT(GStat.MaskRejectZones++);
@@ -1396,7 +1508,8 @@ void URender::OccludeBsp( FSceneNode* Frame )
 
 			// Bound rejection.
 			if
-			(	Node->iRenderBound!=INDEX_NONE
+			(	!KhgNoRenderBounds
+			&&	Node->iRenderBound!=INDEX_NONE
 			&&	iNode<Model->Nodes->Num() 
 			&&	((Node->NodeFlags&NF_BoxOccluded) || !((iNode^GFrameStamp)&15)) )
 			{
@@ -1408,7 +1521,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 					Node->NodeFlags |= NF_BoxOccluded;
 					goto PopStack;
 				}
-				if( iViewZone )
+				if( !KhgSingleZone && iViewZone )
 				{
 					INT i;
 					for( i=0; i<NumActiveZones; i++ )
@@ -1433,7 +1546,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 				Item->Filter( Viewport, Frame, iNode, Outside );
 
 			// Set up stack to recurse into front.
-			INT IsFront       = Node->Plane.PlaneDot(Origin) > 0.0;
+			INT IsFront       = NodeDot(iNode) > 0.0;
 			Stack->iFarNode   = Node->iChild[1-IsFront];
 			Stack->FarOutside = Node->ChildOutside(1-IsFront,Outside);
 			if( Node->iChild[IsFront] != INDEX_NONE )
@@ -1458,8 +1571,8 @@ void URender::OccludeBsp( FSceneNode* Frame )
 		// Pass 2: Process polys within this node and optionally recurse with back.
 		if( Pass == PASS_Plane )
 		{
-			// Zone mask rejection.
-			if( iViewZone && !(Node->ZoneMask & ActiveZoneMask) )
+			// Zone mask rejection. A one-zone model cannot reject on zone.
+			if( !KhgSingleZone && iViewZone && !(Node->ZoneMask & ActiveZoneMask) )
 			{
 				STAT(GStat.MaskRejectZones++);
 				goto PopStack;
@@ -1467,7 +1580,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 
 			// Setup.
 			iOriginalNode	= iNode;
-			FLOAT Dot		= Node->Plane.PlaneDot(Origin);
+			FLOAT Dot		= NodeDot(iNode);
 			INT IsFront		= Dot>0.0;
 			iThingZone      = Node->iZone[IsFront] & ViewZoneMask;
 
@@ -1495,9 +1608,9 @@ void URender::OccludeBsp( FSceneNode* Frame )
 				PolyFlags	= Poly->PolyFlags | ExtraPolyFlags;
 
 				// Backface and portal reject.
-				if( !IsFront && Dot<-1.0 && !(PolyFlags & (PF_TwoSided|PF_Portal)) )
+				if( !IsFront && Dot<-1.0 && !(PolyFlags & (PF_TwoSided | (KhgNoPortals ? 0 : PF_Portal))) )
 					goto NextCoplanar;
-				if( (PolyFlags & PF_Portal) && iViewZone==0 )
+				if( !KhgNoPortals && (PolyFlags & PF_Portal) && iViewZone==0 )
 					goto NextCoplanar;
 
 				// Get zones.
@@ -1517,7 +1630,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 					goto NextCoplanar;
 
 				// Fix facing.
-				if( ( !IsFront && (PolyFlags & (PF_TwoSided | PF_Portal)) ) != ( Frame->Mirror == -1.f ) )
+				if( ( !IsFront && (PolyFlags & (PF_TwoSided | (KhgNoPortals ? 0 : PF_Portal))) ) != ( Frame->Mirror == -1.f ) )
 					for( INT i=0; i<NumPts/2; i++ )
 						Exchange( Pts[i], Pts[NumPts-i-1] );
 
@@ -1536,7 +1649,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 				PolyFlags &= PolyFlagMask;
 
 				// See if we should merge.
-				Mergeable = !(PolyFlags & (PF_NoOcclude|PF_NoMerge|PF_Portal));
+				Mergeable = !(PolyFlags & (PF_NoOcclude|PF_NoMerge|(KhgNoPortals ? 0 : PF_Portal)));
 				Merge = NULL;
 				if( Mergeable )
 				{
@@ -1553,7 +1666,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 				uclock(GStat.SpanTime);
 				if
 				(	!(PolyFlags & PF_NoOcclude)
-				||	(PolyFlags&(PF_Portal|PF_Invisible))==(PF_Portal|PF_Invisible)
+				||	(PolyFlags&((KhgNoPortals ? 0 : PF_Portal)|PF_Invisible))==((KhgNoPortals ? 0 : PF_Portal)|PF_Invisible)
 				||	(PolyFlags&(PF_Mirrored)) )
 					Visible = TempDrawList->Span.CopyFromRasterUpdate( *SpanBuffer, RasterStartY, RasterEndY, HackRaster+RasterStartY );
 				else
@@ -1569,7 +1682,8 @@ void URender::OccludeBsp( FSceneNode* Frame )
 					TempDrawList->Span.Release();
 				}
 				else if
-				(	(PolyFlags & PF_FakeBackdrop)
+				(	!KhgNoSkyZones
+				&&	(PolyFlags & PF_FakeBackdrop)
 				&&	(Frame->Level->GetZoneActor(iZone)->SkyZone)
 				&&	(Frame->Recursion<MAX_FRAME_RECURSION-1)
 				&&	(Viewport->Actor->ShowFlags & SHOW_PlayerCtrl) )
@@ -1646,7 +1760,7 @@ void URender::OccludeBsp( FSceneNode* Frame )
 					goto DrawIt;
 					unguard;
 				}
-				else if( (PolyFlags & PF_Portal) && (Viewport->Actor->RendMap!=REN_Zones || (PolyFlags&PF_NoOcclude) ) )
+				else if( !KhgNoPortals && (PolyFlags & PF_Portal) && (Viewport->Actor->RendMap!=REN_Zones || (PolyFlags&PF_NoOcclude) ) )
 				{
 					UBOOL RenderPortal = !(PolyFlags & PF_Invisible);
 					BYTE iOppositeZone = Node->iZone[1-IsFront] & ViewZoneMask;
@@ -1828,12 +1942,12 @@ void URender::OccludeBsp( FSceneNode* Frame )
 				if( iNode==INDEX_NONE )
 					break;
 				Node	= &GNodes[iNode];
-				Dot		= Node->Plane.PlaneDot(Origin);
+				Dot		= NodeDot(iNode);
 				IsFront	= Dot > 0.0;
 			}
 			iNode      = iOriginalNode;
 			Node       = &GNodes[iNode];
-			Dot		   = Node->Plane.PlaneDot( Origin );
+			Dot		   = NodeDot(iNode);
 			IsFront	   = Dot > 0.0;
 			iThingZone = Node->iZone[1-IsFront] & ViewZoneMask;
 
@@ -2008,9 +2122,27 @@ void URender::DrawFrame( FSceneNode* Frame )
 	UModel*	   Model    = Frame->Level->Model;
 	check(Model->Nodes->Num()>0);
 
+#if KHG_MESH_JOB
+	if( Frame->Parent == NULL )
+		KhgMeshJobBudget = 8 * 1024 * 1024;
+#endif
+
 	// First, draw children.
 	for( FSceneNode* F=Frame->Child; F; F=F->Sibling )
 		DrawFrame( F );
+
+#if KHG_RENDER_TEXINFO_CACHE
+	// One FTextureInfo per texture per frame: GetInfo is a function of the
+	// texture and Viewport->CurrentTime, and the solid pass is sorted by
+	// texture, so consecutive surfaces hit this cache. Reset at the top-level
+	// frame; no gameplay runs between surfaces.
+	static UTexture*    CachedTexture = NULL;
+	static FTextureInfo CachedTextureInfo;
+	static DOUBLE       CachedTextureTime = -1.0;
+	static UBOOL        CachedTextureValid = 0;
+	if( Frame->Parent == NULL )
+		CachedTextureValid = 0;
+#endif
 
 	// Clear the Z-buffer if portal surfaces are visible.
 	if( Frame->Draw[0] )
@@ -2034,6 +2166,12 @@ void URender::DrawFrame( FSceneNode* Frame )
 
 	// Sort solid surfaces by texture and then by palette for cache coherence.
 	appSort( FirstDraw[1], Num[1] );
+
+#if KHG_MESH_JOB
+	// The sprite list is final after OccludeBsp. Fill each mesh sprite's frame
+	// on the pool; the draw pass below consumes it in the original order.
+	KhgPrecomputeMeshFrames( Frame );
+#endif
 
 	// Render everything.
 	for( Pass=0; Pass<3; Pass++ )
@@ -2076,7 +2214,22 @@ void URender::DrawFrame( FSceneNode* Frame )
 			// Make TextureMap.
 			FTextureInfo TextureMap;
 			UTexture* Texture		= Surf->Texture ? Surf->Texture->Get(Viewport->CurrentTime) : Viewport->Actor->Level->DefaultTexture;
+#if KHG_RENDER_TEXINFO_CACHE
+			if( CachedTextureValid && CachedTexture == Texture && CachedTextureTime == Viewport->CurrentTime )
+			{
+				TextureMap = CachedTextureInfo;
+			}
+			else
+			{
+				Texture->GetInfo( CachedTextureInfo, Viewport->CurrentTime );
+				CachedTexture      = Texture;
+				CachedTextureTime  = Viewport->CurrentTime;
+				CachedTextureValid = 1;
+				TextureMap = CachedTextureInfo;
+			}
+#else
 			Texture->GetInfo( TextureMap, Viewport->CurrentTime );
+#endif
 			TextureMap.Pan			= FVector( -PanU, -PanV, 0 );
 			Surface.Texture			= &TextureMap;
 
@@ -2199,9 +2352,10 @@ void URender::DrawFrame( FSceneNode* Frame )
 		}
 
 		// Corona and lens flare lighting.
-		static DOUBLE LastTime = appSeconds();
-		FLOAT Delta            = 3.0 * (appSeconds() - LastTime);
-		LastTime               = appSeconds();
+		static DOUBLE LastTime = appFrameSeconds();
+		DOUBLE Now             = appFrameSeconds();
+		FLOAT Delta            = 3.0 * (Now - LastTime);
+		LastTime               = Now;
 		int i;
 		for( i=0; i<MAX_CORONA_LIGHTS; i++ )
 			if( CoronaLights[i]._Actor && (CoronaLights[i].Bright-=Delta)<0 )

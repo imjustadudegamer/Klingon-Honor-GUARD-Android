@@ -118,17 +118,21 @@ struct FDynamicSprite : public FDynamicItem
 	FDynamicSprite*	RenderNext;
 	FTransform		ProxyVerts[4];
 	AActor*			Actor;
+	INT				NodeIndex;
 	INT				X1, Y1;
 	INT				X2, Y2;
 	FLOAT 			ScreenX, ScreenY;
 	FLOAT			Persp;
 	FActorLink*		Volumetrics;
 	FVolActorLink*	LeafLights;
+	FTransTexture*	MeshVerts;		// precomputed UMesh::GetFrame output, or NULL
+	INT				MeshVertCount;
 
 	// Functions.
 	FDynamicSprite( FSceneNode* Frame, INT iNode, AActor* Actor );
-	FDynamicSprite( AActor* InActor ) : Actor( InActor ), SpanBuffer( NULL ), Volumetrics( NULL ), LeafLights( NULL ) {}
+	FDynamicSprite( AActor* InActor ) : Actor( InActor ), NodeIndex( 0 ), SpanBuffer( NULL ), RenderNext( NULL ), Volumetrics( NULL ), LeafLights( NULL ), MeshVerts( NULL ), MeshVertCount( 0 ) {}
 	UBOOL Setup( FSceneNode* Frame );
+	void Attach( FSceneNode* Frame );
 };
 
 struct FDynamicChunk : public FDynamicItem
@@ -507,8 +511,17 @@ class RENDER_API URender : public URenderBase
 		FTransform* Point;
 		DWORD		Stamp;
 	}* PointCache;
+	// Per-OccludeBsp plane-side cache: a node's side of the view origin is a
+	// function of the node and this frame, so it is computed once per call
+	// instead of in the front pass, the plane pass and the coplanar loop.
+	static struct FNodeDotCache
+	{
+		FLOAT		Dot;
+		DWORD		Stamp;
+	}* NodeDotCache;
 	static FMemStack VectorMem;
 	static DWORD Stamp;
+	FLOAT NodeDot( INT iNode );
 	INT						NumPostDynamics;
 	FDynamicsCache**		PostDynamics;
 	FDynamicItem*& Dynamic( INT iNode, INT i )
@@ -524,7 +537,7 @@ class RENDER_API URender : public URenderBase
 	INT AMD3DClipBspSurf( INT iNode, FTransform**& OutPts );
 	INT ClipTexPoints( FSceneNode* Frame, FTransTexture* InPts, FTransTexture* OutPts, INT Num0 );
 	void DrawActorSprite( FSceneNode* Frame, FDynamicSprite* Sprite );
-	void DrawMesh( FSceneNode* Frame, AActor* Owner, FSpanBuffer* SpanBuffer, AZoneInfo* Zone, const FCoords& Coords, FVolActorLink* LeafLights, FActorLink* Volumetrics, DWORD PolyFlags );
+	void DrawMesh( FSceneNode* Frame, AActor* Owner, FSpanBuffer* SpanBuffer, AZoneInfo* Zone, const FCoords& Coords, FVolActorLink* LeafLights, FActorLink* Volumetrics, DWORD PolyFlags, FTransTexture* PrecomputedVerts=NULL, INT PrecomputedCount=0 );
 	void AMD3DDrawMesh( FSceneNode* Frame, AActor* Owner, FSpanBuffer* SpanBuffer, AZoneInfo* Zone, const FCoords& Coords, FVolActorLink* LeafLights, FActorLink* Volumetrics, DWORD PolyFlags );
 	void ShowStat( FSceneNode* Frame, INT& StatYL, const char* Fmt, ... );
 	void DrawStats( FSceneNode* Frame );

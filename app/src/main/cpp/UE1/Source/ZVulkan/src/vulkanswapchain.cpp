@@ -3,6 +3,16 @@
 #include "vulkanobjects.h"
 #include "vulkansurface.h"
 #include "vulkanbuilders.h"
+#include "vulkaninstance.h"
+#include <cstdio>
+#include <string>
+
+#ifndef KHG_FORCE_IMMEDIATE
+// Android A/B: request IMMEDIATE even if the surface query omits it. The
+// vkCreateSwapchainKHR result is logged; FIFO is used only if the driver
+// rejects the request.
+#define KHG_FORCE_IMMEDIATE 1
+#endif
 
 VulkanSwapChain::VulkanSwapChain(VulkanDevice* device) : device(device)
 {
@@ -10,10 +20,20 @@ VulkanSwapChain::VulkanSwapChain(VulkanDevice* device) : device(device)
 
 VulkanSwapChain::~VulkanSwapChain()
 {
+	Destroy();
+}
+
+void VulkanSwapChain::Destroy()
+{
 	views.clear();
 	images.clear();
 	if (swapchain)
-		vkDestroySwapchainKHR(device->device, swapchain, nullptr);
+	{
+		if (device && device->device != VK_NULL_HANDLE)
+			vkDestroySwapchainKHR(device->device, swapchain, nullptr);
+		swapchain = VK_NULL_HANDLE;
+	}
+	lost.store(true, std::memory_order_release);
 }
 
 void VulkanSwapChain::Create(int width, int height, int imageCount, bool vsync, bool hdr, bool exclusivefullscreen)
@@ -53,6 +73,21 @@ void VulkanSwapChain::Create(int width, int height, int imageCount, bool vsync, 
 			images.push_back(std::move(image));
 			views.push_back(std::move(view));
 		}
+	}
+
+	// Never let a half-created swapchain look usable: AcquireImage would call
+	// vkAcquireNextImageKHR with a null/invalid handle or return an index whose
+	// image was never created.
+	if( !swapchain || images.empty() || images.size() != views.size() )
+	{
+		lost = true;
+		if( swapchain )
+		{
+			vkDestroySwapchainKHR( device->device, swapchain, nullptr );
+			swapchain = VK_NULL_HANDLE;
+		}
+		images.clear();
+		views.clear();
 	}
 }
 
@@ -107,9 +142,26 @@ bool VulkanSwapChain::CreateSwapchain(int width, int height, int imageCount, boo
 
 	bool supportsMailbox = std::find(caps.PresentModes.begin(), caps.PresentModes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != caps.PresentModes.end();
 	bool supportsImmediate = std::find(caps.PresentModes.begin(), caps.PresentModes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != caps.PresentModes.end();
+	// The surface query is advisory on Android: Adreno/Mali WSI report FIFO only
+	// while vkCreateSwapchainKHR accepts IMMEDIATE and the compositor paces it.
+	// The production path therefore never gates on this answer.
+	immediateSupported = supportsImmediate;
+#if defined(__ANDROID__) || defined(PLATFORM_ANDROID)
+	const bool forceImmediate = KHG_FORCE_IMMEDIATE && !vsync;
+#else
+	const bool forceImmediate = false;
+#endif
+	forcedImmediate = forceImmediate;
 
 	presentMode = VK_PRESENT_MODE_FIFO_KHR;
-	if (vsync)
+	if (forceImmediate)
+	{
+		// Production Android, no vsync: force IMMEDIATE whether or not the
+		// surface query lists it. A driver rejection is a hard error below,
+		// never a silent FIFO fallback.
+		presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+	}
+	else if (vsync)
 	{
 		// Strict FIFO: FIFO_RELAXED is allowed to tear at missed vblanks, which
 		// shows up as a horizontal tear line on desktop compositors.
@@ -187,7 +239,11 @@ bool VulkanSwapChain::CreateSwapchain(int width, int height, int imageCount, boo
 	swapChainCreateInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; // If alpha channel is passed on to the DWM or not
 	swapChainCreateInfo.presentMode = presentMode;
 	swapChainCreateInfo.clipped = VK_TRUE; // Applications SHOULD set this value to VK_TRUE if they do not expect to read back the content of presentable images before presenting them or after reacquiring them, and if their fragment shaders do not have any side effects that require them to run for all pixels in the presentable image
-	swapChainCreateInfo.oldSwapchain = swapchain;
+	// [KHG] Capture the swapchain being retired. The member must only ever hold a LIVE handle: success
+	// writes the new handle into it, and on failure it has to become VK_NULL_HANDLE because the old
+	// handle is destroyed below (a dangling member would make ~VulkanSwapChain destroy it twice).
+	VkSwapchainKHR oldSwapchain = swapchain;
+	swapChainCreateInfo.oldSwapchain = oldSwapchain;
 
 #ifdef WIN32
 	if (exclusivefullscreen)
@@ -199,11 +255,32 @@ bool VulkanSwapChain::CreateSwapchain(int width, int height, int imageCount, boo
 	}
 #endif
 
-	VkResult result = vkCreateSwapchainKHR(device->device, &swapChainCreateInfo, nullptr, &swapchain);
+	VkSwapchainKHR newSwapchain = VK_NULL_HANDLE;
+	VkResult result = vkCreateSwapchainKHR(device->device, &swapChainCreateInfo, nullptr, &newSwapchain);
+	createResult = (int)result;
 
-	if (swapChainCreateInfo.oldSwapchain)
-		vkDestroySwapchainKHR(device->device, swapChainCreateInfo.oldSwapchain, nullptr);
+	if (oldSwapchain)
+		vkDestroySwapchainKHR(device->device, oldSwapchain, nullptr);
+	swapchain = (result == VK_SUCCESS) ? newSwapchain : VK_NULL_HANDLE;
 
+	if (forceImmediate)
+	{
+		char Msg[224];
+		// The honest record: what was requested, what the advisory surface query
+		// said, and what the driver answered. The query answer is not a gate.
+		snprintf(Msg, sizeof(Msg),
+			"vkCreateSwapchainKHR requested IMMEDIATE (surface query immediate=%d, advisory only) result=%d",
+			(int)supportsImmediate, (int)result);
+		VulkanPrintLog("Vulkan", Msg);
+		if (result != VK_SUCCESS)
+		{
+			// Production Android has one present behavior: IMMEDIATE. A driver
+			// rejection is a hard error, never a silent FIFO fallback.
+			snprintf(Msg, sizeof(Msg), "VK_PRESENT_MODE_IMMEDIATE_KHR was rejected by vkCreateSwapchainKHR (result=%d); refusing FIFO fallback", (int)result);
+			VulkanPrintLog("Vulkan", Msg);
+			VulkanError(Msg);
+		}
+	}
 	if (result != VK_SUCCESS)
 	{
 		swapchain = VK_NULL_HANDLE;
@@ -227,7 +304,9 @@ bool VulkanSwapChain::CreateSwapchain(int width, int height, int imageCount, boo
 
 int VulkanSwapChain::AcquireImage(VulkanSemaphore* semaphore, VulkanFence* fence)
 {
-	if (lost)
+	if (lost || !device || device->device == VK_NULL_HANDLE || swapchain == VK_NULL_HANDLE || images.empty())
+		return -1;
+	if (semaphore && semaphore->semaphore == VK_NULL_HANDLE)
 		return -1;
 
 	uint32_t imageIndex;
@@ -254,6 +333,8 @@ int VulkanSwapChain::AcquireImage(VulkanSemaphore* semaphore, VulkanFence* fence
 
 void VulkanSwapChain::QueuePresent(int imageIndex, VulkanSemaphore* semaphore)
 {
+	if (!device || device->device == VK_NULL_HANDLE || swapchain == VK_NULL_HANDLE || imageIndex < 0 || imageIndex >= (int)images.size())
+		return;
 	uint32_t index = imageIndex;
 	VkPresentInfoKHR presentInfo = {};
 	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;

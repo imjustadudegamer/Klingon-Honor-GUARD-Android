@@ -12,6 +12,7 @@ set(SRC_FILES
   "Src/UnPlat.cpp"
   "Src/UnProp.cpp"
   "Src/UnConfig.cpp"
+  "Src/UnJobs.cpp"
   "Src/UnThread.cpp"
   "Src/Core.cpp"
 )

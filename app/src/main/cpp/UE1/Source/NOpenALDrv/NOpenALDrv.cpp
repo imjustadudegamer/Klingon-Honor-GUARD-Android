@@ -28,6 +28,29 @@ extern "C" void UE1AndroidSetAudioSuspended( int Suspended )
 #endif
 
 /*-----------------------------------------------------------------------------
+	Voice gates.
+-----------------------------------------------------------------------------*/
+
+// Buffer duration in seconds, from the decoded OpenAL buffer. 0 means unknown.
+static FLOAT KHGVoiceBufferSeconds( ALuint Buffer )
+{
+	ALint Size = 0, Freq = 0, Channels = 0, Bits = 0;
+	alGetBufferi( Buffer, AL_SIZE, &Size );
+	alGetBufferi( Buffer, AL_FREQUENCY, &Freq );
+	alGetBufferi( Buffer, AL_CHANNELS, &Channels );
+	alGetBufferi( Buffer, AL_BITS, &Bits );
+	if( Freq > 0 && Channels > 0 && Bits > 0 )
+		return (FLOAT)Size * 8.f / (Freq * Channels * Bits);
+	return 0.f;
+}
+
+// Must match UpdateVoice's SourceRelative choice exactly.
+static UBOOL KHGVoiceRelative( const FVector& Listener, const FVector& Location, FLOAT Radius )
+{
+	return FDistSquared( Listener, Location ) < Square( Radius * DESPATIALIZE_FACTOR );
+}
+
+/*-----------------------------------------------------------------------------
 	UNOpenALAudioSubsystem implementation.
 -----------------------------------------------------------------------------*/
 
@@ -138,7 +161,21 @@ UBOOL UNOpenALAudioSubsystem::Init()
 	}
 
 	for( INT i = 0; i < MAX_SOURCES; ++i )
-		Voices[i].Buffer = INVALID_BUFFER;
+	{
+		FNVoice& Voice = Voices[i];
+		Voice.Buffer = INVALID_BUFFER;
+		Voice.Actor = NULL;
+		Voice.Id = 0;
+		Voice.Sound = NULL;
+		Voice.Volume = Voice.Radius = Voice.Pitch = Voice.Priority = 0.f;
+		Voice.Looping = false;
+		Voice.BufferChanged = false;
+		Voice.Dirty = false;
+		Voice.SourcePlaying = false;
+		Voice.EndTime = Voice.NextCheckTime = 0.f;
+	}
+	LastSoundVolume = SoundVolume;
+	appMemset( &LastListenerCoords, 0, sizeof(LastListenerCoords) );
 
 	MusicCtx = xmp_create_context();
 	xmp_set_player( MusicCtx, XMP_PLAYER_INTERP, MusicInterpolation );
@@ -510,6 +547,19 @@ void UNOpenALAudioSubsystem::UpdateVoice( INT Num, const ENVoiceOp Op )
 	unguard;
 }
 
+void UNOpenALAudioSubsystem::CommitVoice( INT Num )
+{
+	FNVoice& Voice = Voices[Num];
+	Voice.LastLocation = Voice.Location;
+	Voice.LastVelocity = Voice.Velocity;
+	Voice.LastVolume = Voice.Volume;
+	Voice.LastRadius = Voice.Radius;
+	Voice.LastPitch = Voice.Pitch;
+	Voice.LastLooping = Voice.Looping;
+	Voice.LastRelative = KHGVoiceRelative( ListenerCoords.Origin, Voice.Location, Voice.Radius );
+	Voice.Dirty = false;
+}
+
 UBOOL UNOpenALAudioSubsystem::PlaySound( AActor* Actor, INT Id, USound* Sound, FVector Location, FLOAT Volume, FLOAT Radius, FLOAT Pitch )
 {
 	guard(UNOpenALAudioSubsystem::PlaySound)
@@ -563,8 +613,24 @@ UBOOL UNOpenALAudioSubsystem::PlaySound( AActor* Actor, INT Id, USound* Sound, F
 	Voice->Looping = Sound->Looping;
 	Voice->Sound = Sound;
 
+#if KHG_AUDIO_VOICE_GATE
+	Voice->Dirty = true;
+	Voice->SourcePlaying = true;
+
+	// Schedule the only source-state query this one-shot needs; loops only get
+	// a slow sanity check. Unknown durations fall back to a 4 Hz check.
+	FLOAT Now = (FLOAT)appSeconds();
+	FLOAT Duration = Sound->Looping ? 0.f : KHGVoiceBufferSeconds( Buf );
+	Voice->EndTime = Sound->Looping ? 0.f : Now + Max( Duration, 0.05f );
+	Voice->NextCheckTime = Sound->Looping ? Now + 1.f
+		: ( Duration > 0.f ? Voice->EndTime : Now + 0.25f );
+#endif
+
 	// Start the voice.
 	UpdateVoice( Voice - Voices, NVOP_Play );
+#if KHG_AUDIO_VOICE_GATE
+	CommitVoice( Voice - Voices );
+#endif
 
 	return true;
 
@@ -617,6 +683,15 @@ void UNOpenALAudioSubsystem::StopVoice( INT Num )
 	Voice.Actor = NULL;
 	Voice.Looping = false;
 	Voice.Id = 0;
+	Voice.BufferChanged = false;
+	Voice.Dirty = false;
+	Voice.SourcePlaying = false;
+	Voice.EndTime = Voice.NextCheckTime = 0.f;
+	Voice.LastVolume = Voice.LastRadius = Voice.LastPitch = 0.f;
+	Voice.LastLooping = false;
+	Voice.LastRelative = false;
+	Voice.LastLocation = FVector(0,0,0);
+	Voice.LastVelocity = FVector(0,0,0);
 
 	unguard;
 }
@@ -676,7 +751,10 @@ void UNOpenALAudioSubsystem::AndroidSetSuspended( UBOOL bSuspended )
 			ALint State = AL_STOPPED;
 			alGetSourcei( Sources[i], AL_SOURCE_STATE, &State );
 			if( State == AL_PLAYING )
+			{
 				alSourcePause( Sources[i] );
+				Voices[i].SourcePlaying = false;
+			}
 		}
 
 		alSourcePause( MusicSource );
@@ -700,7 +778,11 @@ void UNOpenALAudioSubsystem::AndroidSetSuspended( UBOOL bSuspended )
 			ALint State = AL_STOPPED;
 			alGetSourcei( Sources[i], AL_SOURCE_STATE, &State );
 			if( State == AL_PAUSED )
+			{
 				alSourcePlay( Sources[i] );
+				Voices[i].SourcePlaying = true;
+				Voices[i].Dirty = true;
+			}
 		}
 
 		if( MusicIsPlaying && Music )
@@ -712,6 +794,12 @@ void UNOpenALAudioSubsystem::AndroidSetSuspended( UBOOL bSuspended )
 	unguard;
 }
 #endif
+
+void UNOpenALAudioSubsystem::MakeRenderThreadCurrent()
+{
+	if( Ctx )
+		alcMakeContextCurrent( Ctx );
+}
 
 void UNOpenALAudioSubsystem::Update( FPointRegion Region, FCoords& Listener )
 {
@@ -747,13 +835,49 @@ void UNOpenALAudioSubsystem::Update( FPointRegion Region, FCoords& Listener )
 	alListenerfv( AL_POSITION, &ALPosition.X );
 	alListenerfv( AL_VELOCITY, &ALVelocity.X );
 	alListenerfv( AL_ORIENTATION, ALOrientation );
+#if KHG_AUDIO_VOICE_GATE
+	const UBOOL ListenerMoved =
+		LastListenerCoords.Origin.X != Listener.Origin.X ||
+		LastListenerCoords.Origin.Y != Listener.Origin.Y ||
+		LastListenerCoords.Origin.Z != Listener.Origin.Z ||
+		LastListenerCoords.XAxis.X != Listener.XAxis.X ||
+		LastListenerCoords.XAxis.Y != Listener.XAxis.Y ||
+		LastListenerCoords.XAxis.Z != Listener.XAxis.Z ||
+		LastListenerCoords.YAxis.X != Listener.YAxis.X ||
+		LastListenerCoords.YAxis.Y != Listener.YAxis.Y ||
+		LastListenerCoords.YAxis.Z != Listener.YAxis.Z ||
+		LastListenerCoords.ZAxis.X != Listener.ZAxis.X ||
+		LastListenerCoords.ZAxis.Y != Listener.ZAxis.Y ||
+		LastListenerCoords.ZAxis.Z != Listener.ZAxis.Z;
+#endif
 	ListenerCoords = Listener;
+#if KHG_AUDIO_VOICE_GATE
+	LastListenerCoords = Listener;
+#endif
+
+	const DOUBLE Now = appSeconds();
+#if KHG_AUDIO_VOICE_GATE
+	if( SoundVolume != LastSoundVolume )
+	{
+		for( INT i = 0; i < MAX_SOURCES; ++i )
+			if( Voices[i].Id )
+				Voices[i].Dirty = true;
+		LastSoundVolume = SoundVolume;
+	}
+#endif
 
 	if( UseReverb )
 		UpdateReverb( Region );
 
-	// Start new ambient sounds if needed.
-	if( Viewport->Actor && Viewport->Actor->XLevel )
+	// Start new ambient sounds if needed. The optional cadence is a power gate;
+	// default 1 keeps the original every-frame scan.
+	UBOOL ScanAmbient = true;
+#if KHG_AUDIO_AMBIENT_SCAN_INTERVAL > 1
+	ScanAmbient = ( ++AmbientScanPhase >= KHG_AUDIO_AMBIENT_SCAN_INTERVAL );
+	if( ScanAmbient )
+		AmbientScanPhase = 0;
+#endif
+	if( ScanAmbient && Viewport->Actor && Viewport->Actor->XLevel )
 	{
 		for( INT i = 0; i < Viewport->Actor->XLevel->Num(); i++ )
 		{
@@ -804,46 +928,115 @@ void UNOpenALAudioSubsystem::Update( FPointRegion Region, FCoords& Listener )
 		}
 		else
 		{
-			// Update parameters. These will be applied in the loop below.
-			Voice.Radius = Voice.Actor->WorldSoundRadius();
-			Voice.Pitch = Voice.Actor->SoundPitch / 64.f;
-			Voice.Volume = AmbientFactor * Voice.Actor->SoundVolume / 255.f;
+			// Update parameters. Only a real change dirties the source.
+			FLOAT NewRadius = Voice.Actor->WorldSoundRadius();
+			FLOAT NewPitch = Voice.Actor->SoundPitch / 64.f;
+			FLOAT NewVolume = AmbientFactor * Voice.Actor->SoundVolume / 255.f;
 			if( Voice.Actor->LightType != LT_None )
-				Voice.Volume *= Voice.Actor->LightBrightness / 255.f;
+				NewVolume *= Voice.Actor->LightBrightness / 255.f;
+			if( Voice.Radius != NewRadius || Voice.Pitch != NewPitch || Voice.Volume != NewVolume )
+			{
+				Voice.Radius = NewRadius;
+				Voice.Pitch = NewPitch;
+				Voice.Volume = NewVolume;
+				Voice.Dirty = true;
+			}
 		}
 	}
 
-	// Update all active voices.
+#if KHG_AUDIO_VOICE_GATE
+	// Update active voices. A cheap local comparison gates both the OpenAL
+	// source-state query and the per-source property writes; the scheduled
+	// check is the only path that can recycle a naturally finished one-shot.
 	for( INT VoiceNum = 0; VoiceNum < MAX_SOURCES; ++VoiceNum )
 	{
 		FNVoice& Voice = Voices[VoiceNum];
 		if( !Voice.Id || !Voice.Sound || Voice.Buffer == INVALID_BUFFER )
 			continue;
 
-		ALuint Source = Sources[VoiceNum];
+		FVector CurLocation = Voice.Location;
+		FVector CurVelocity = Voice.Velocity;
+		if( Voice.Actor && Voice.Actor->IsValid() )
+		{
+			CurLocation = Voice.Actor->Location;
+			CurVelocity = Voice.Actor->Velocity;
+		}
+		const UBOOL Relative = KHGVoiceRelative( ListenerCoords.Origin, CurLocation, Voice.Radius );
+		const UBOOL Changed =
+			Voice.Dirty || Voice.BufferChanged ||
+			( ListenerMoved && ( Voice.LastRelative || Relative ) ) ||
+			Voice.LastRelative != Relative ||
+			Voice.LastLooping != Voice.Looping ||
+			Voice.LastVolume != Voice.Volume ||
+			Voice.LastRadius != Voice.Radius ||
+			Voice.LastPitch != Voice.Pitch ||
+			Voice.LastLocation.X != CurLocation.X ||
+			Voice.LastLocation.Y != CurLocation.Y ||
+			Voice.LastLocation.Z != CurLocation.Z ||
+			Voice.LastVelocity.X != CurVelocity.X ||
+			Voice.LastVelocity.Y != CurVelocity.Y ||
+			Voice.LastVelocity.Z != CurVelocity.Z;
+		Voice.Priority = GetVoicePriority( CurLocation, Voice.Volume, Voice.Radius );
+
+		const UBOOL Due = ( Now >= Voice.NextCheckTime );
+		if( !Changed && !Due )
+			continue;
+
+		if( Due )
+		{
+			ALint SourceState = AL_STOPPED;
+			alGetSourcei( Sources[VoiceNum], AL_SOURCE_STATE, &SourceState );
+			if( SourceState == AL_STOPPED )
+			{
+				StopVoice( VoiceNum );
+				continue;
+			}
+			Voice.SourcePlaying = ( SourceState == AL_PLAYING );
+		}
+
+		if( Changed && Voice.SourcePlaying )
+		{
+			Voice.Location = CurLocation;
+			Voice.Velocity = CurVelocity;
+			UpdateVoice( VoiceNum );
+			CommitVoice( VoiceNum );
+		}
+
+		if( Due )
+		{
+			// Long loops only need a slow sanity check; one-shots re-check
+			// shortly after their expected end until OpenAL reports STOPPED.
+			Voice.NextCheckTime = Voice.Looping ? (FLOAT)Now + 1.f : (FLOAT)Now + 0.25f;
+		}
+	}
+#else
+	// Fallback: the original every-frame source query/write loop.
+	for( INT VoiceNum = 0; VoiceNum < MAX_SOURCES; ++VoiceNum )
+	{
+		FNVoice& Voice = Voices[VoiceNum];
+		if( !Voice.Id || !Voice.Sound || Voice.Buffer == INVALID_BUFFER )
+			continue;
+
 		ALint SourceState;
-		alGetSourcei( Source, AL_SOURCE_STATE, &SourceState );
+		alGetSourcei( Sources[VoiceNum], AL_SOURCE_STATE, &SourceState );
 		if( SourceState == AL_STOPPED )
 		{
-			// Voice has finished playing.
 			StopVoice( VoiceNum );
 		}
 		else if( SourceState == AL_PLAYING )
 		{
-			// Voice is playing, update its location and priority.
 			if( Voice.Actor && Voice.Actor->IsValid() )
 			{
 				Voice.Location = Voice.Actor->Location;
 				Voice.Velocity = Voice.Actor->Velocity;
 			}
 			Voice.Priority = GetVoicePriority( Voice.Location, Voice.Volume, Voice.Radius );
-			// Update AL source.
 			UpdateVoice( VoiceNum );
 		}
 	}
-
+#endif
 	// Update music.
-	DOUBLE DeltaTime = appSeconds() - MusicTime;
+	DOUBLE DeltaTime = Now - MusicTime;
 	MusicTime += DeltaTime;
 	DeltaTime = Clamp( DeltaTime, 0.0, 1.0 );
 	if( Viewport->Actor && Viewport->Actor->Transition != MTRAN_None )

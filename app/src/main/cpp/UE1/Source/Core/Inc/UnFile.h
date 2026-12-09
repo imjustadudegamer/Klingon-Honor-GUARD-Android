@@ -186,10 +186,17 @@ CORE_API void VARARGS appThrowf( const char* Fmt, ... );
 -----------------------------------------------------------------------------*/
 
 //
-// Normal timing.
+// Normal timing. Release builds drop the dev-stat timers: the clock reads are
+// not gameplay input, and the old unconditional uclock/uunclock pair was a
+// measurable per-frame cost (see KHG perf report).
 //
+#if defined(_DEBUG) || CHECK_ALL
 #define uclock(Timer)   {Timer -= appCycles();}
 #define uunclock(Timer) {Timer += appCycles()-34;}
+#else
+#define uclock(Timer)   ((void)0)
+#define uunclock(Timer) ((void)0)
+#endif
 
 //
 // Performance critical timing.

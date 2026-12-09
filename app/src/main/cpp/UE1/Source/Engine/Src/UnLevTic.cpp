@@ -754,7 +754,7 @@ void ULevel::Tick( ELevelTick TickType, FLOAT DeltaSeconds )
 		NewlySpawned=NULL;
 		INT Updated=0;
 		for( INT iActor=iFirstDynamicActor; iActor<Num(); iActor++ )
-			if( Actors(iActor) && Actors(iActor)->IsValid() && !Actors(iActor)->bDeleteMe )
+			if( Actors(iActor) && Actors(iActor)->IsValidFast() && !Actors(iActor)->bDeleteMe )
 				Updated += Actors(iActor)->Tick(DeltaSeconds,TickType);
 		while( NewlySpawned && Updated )
 		{
@@ -762,7 +762,7 @@ void ULevel::Tick( ELevelTick TickType, FLOAT DeltaSeconds )
 			NewlySpawned=NULL;
 			Updated=0;
 			for( ; Link; Link=Link->Next )
-				if( Link->Actor && Link->Actor->IsValid() && !Link->Actor->bDeleteMe )   // [KHG] guard stale actors after save/load as well as destroyed newly-spawned actors
+				if( Link->Actor && Link->Actor->IsValidFast() && !Link->Actor->bDeleteMe )   // [KHG] guard stale actors after save/load as well as destroyed newly-spawned actors
 					Updated += Link->Actor->Tick( DeltaSeconds, TickType );
 		}
 	}

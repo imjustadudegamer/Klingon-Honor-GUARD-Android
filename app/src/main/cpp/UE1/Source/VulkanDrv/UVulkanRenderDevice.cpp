@@ -13,6 +13,7 @@
 
 #include "Precomp.h"
 #include "UVulkanRenderDevice.h"
+#include "UnJobs.h"
 #include "CachedTexture.h"
 #include <cmath>
 #include <math.h>     // global ::pow/::tan/::sqrt/::expf (NDK <cmath> may keep them in std only)
@@ -37,6 +38,11 @@
 
 UVulkanRenderDevice::UVulkanRenderDevice()
 {
+	// Hit-readback buffers are cleared every frame; reserve once so the hot
+	// path never grows them during gameplay.
+	HitQueryStack.reserve(256);
+	HitQueries.reserve(256);
+	HitBuffer.reserve(4096);
 	// URenderDevice base flags (219 base members only; hardware z-buffer device, mirror the GLES driver).
 	SpanBased = 0;
 	FrameBuffered = 1;
@@ -65,6 +71,8 @@ UVulkanRenderDevice::UVulkanRenderDevice()
 	HdrScale = 128;
 	Bloom = 0;              // [KHG] no bloom (not 1:1)
 	BloomAmount = 128;
+	FXAA = 1;               // [KHG] FXAA final pass, on by default; FXAA=False for 1:1
+	FXAAQuality = 1;        // 0 low, 1 default, 2 high
 	LODBias = 0.0f;
 	LightMode = 0;          // [KHG] GL parity: no actor *1.5 (flag 32), no lightmap*2 disable (flag 64)
 	GlideGamma = 1;         // [KHG] 3dfx Glide look: present gamma = 0.5+1.5*Brightness; 0 = old flat Brightness*2.0
@@ -87,6 +95,8 @@ void UVulkanRenderDevice::InternalClassInitializer( UClass* Class )
 	new(Class, "VkDeviceIndex",    RF_Public) UIntProperty  ( CPP_PROPERTY(VkDeviceIndex),    "Options", CPF_Config );
 	new(Class, "VkDebug",          RF_Public) UBoolProperty ( CPP_PROPERTY(VkDebug),          "Options", CPF_Config );
 	new(Class, "UseBindless",      RF_Public) UIntProperty  ( CPP_PROPERTY(UseBindless),      "Options", CPF_Config );
+	new(Class, "FXAA",             RF_Public) UBoolProperty ( CPP_PROPERTY(FXAA),             "Options", CPF_Config );
+	new(Class, "FXAAQuality",      RF_Public) UIntProperty  ( CPP_PROPERTY(FXAAQuality),      "Options", CPF_Config );
 	unguard;
 }
 
@@ -130,6 +140,8 @@ UBOOL UVulkanRenderDevice::RecreateAndroidSurface()
 	if( !awin )
 		return 0;
 
+	if( Commands )
+		Commands->WaitForSubmissions();
 	vkDeviceWaitIdle( Device->device );
 
 	VkAndroidSurfaceCreateInfoKHR sci = {};
@@ -160,6 +172,7 @@ void UVulkanRenderDevice::RecreateSwapChainForResume()
 	if( !Commands || !Commands->SwapChain )
 		return;
 
+	Commands->WaitForSubmissions();
 	vkDeviceWaitIdle( Device->device );
 
 	int w = 0, h = 0;
@@ -167,6 +180,15 @@ void UVulkanRenderDevice::RecreateSwapChainForResume()
 	if( w <= 0 || h <= 0 ) { w = Viewport->SizeX; h = Viewport->SizeY; }
 
 	Framebuffers->DestroySwapChainFramebuffers();
+
+	// [KHG] The swapchain being replaced was created on the surface we just retired. It cannot be
+	// handed to vkCreateSwapchainKHR as oldSwapchain while the new swapchain targets the NEW
+	// surface: the driver answers VK_ERROR_NATIVE_WINDOW_IN_USE_KHR (-1000000001) because the old
+	// swapchain still owns the native window, and the IMMEDIATE policy treats that as fatal. That
+	// is the suspend/resume "General protection fault" in RecreateSwapChainForResume. The device is
+	// idle and the framebuffers are gone, so destroy the old swapchain (and its image views) first
+	// and let Create() build a fresh one on the new surface with oldSwapchain = VK_NULL_HANDLE.
+	Commands->SwapChain->Destroy();
 	Commands->SwapChain->Create( w, h, UseVSync ? 2 : 3, UseVSync ? true : false, Hdr ? true : false, false );
 	Framebuffers->CreateSwapChainFramebuffers();
 	RetiredSurface.reset();   // [KHG] the old swapchain (built on the retired surface) has now been retired/destroyed inside Create(); safe to free the old VkSurface
@@ -488,6 +510,10 @@ UBOOL UVulkanRenderDevice::BringUpVulkan()
 
 void UVulkanRenderDevice::ShutdownVulkan()
 {
+	// Join the submit thread before idling/tearing down the device: it may be
+	// inside vkQueueSubmit/vkQueuePresent on the queues we are about to free.
+	if( Commands )
+		Commands->Shutdown();
 	if( Device )
 		vkDeviceWaitIdle( Device->device );
 
@@ -617,6 +643,20 @@ void UVulkanRenderDevice::Flush()
 
 UBOOL UVulkanRenderDevice::Exec( const char* Cmd, FOutputDevice* Out )
 {
+	if( ParseCommand( &Cmd, "FXAA" ) )
+	{
+		FXAA = Cmd ? ( appAtoi(Cmd) != 0 ) : 1;
+		if( Out )
+			Out->Logf( "FXAA: %s", FXAA ? "on" : "off" );
+		return 1;
+	}
+	if( ParseCommand( &Cmd, "FXAAQUALITY" ) )
+	{
+		FXAAQuality = Clamp( Cmd ? appAtoi(Cmd) : 1, 0, 2 );
+		if( Out )
+			Out->Logf( "FXAA quality: %i", FXAAQuality );
+		return 1;
+	}
 	return 0;
 }
 
@@ -655,6 +695,7 @@ void UVulkanRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane S
 		if( !Textures->Scene || Textures->Scene->Width != Viewport->SizeX || Textures->Scene->Height != Viewport->SizeY || Textures->Scene->Multisample != GetSettingsMultisample() )
 		{
 			// [KHG] idle both in-flight frames before freeing/recreating the scene images/pass/pipelines: they bypass the per-frame DeleteList, so the other frame may still be using them (use-after-free).
+			Commands->WaitForSubmissions();
 			vkDeviceWaitIdle( Device->device );
 			Framebuffers->DestroySceneFramebuffer();
 			Textures->Scene.reset();
@@ -753,6 +794,10 @@ void UVulkanRenderDevice::Unlock( UBOOL Blit )
 		BlitSceneToPostprocess();
 		if( Bloom )
 			RunBloomPass();
+#if KHG_FXAA
+		FXAAActive = 0;
+		RunFXAAPass();
+#endif
 
 		int windowWidth = 0, windowHeight = 0;
 #if KHG_TARGET_LINUX
@@ -766,12 +811,23 @@ void UVulkanRenderDevice::Unlock( UBOOL Blit )
 
 		SubmitAndWait( Blit ? true : false, windowWidth, windowHeight, false );
 
+		// The hit readback is the only caller-visible GPU result in the frame
+		// path. It is not exercised by the Android caller (Draw(this,0)); if a
+		// caller starts passing HitData, the copy must be complete before the
+		// staging map, and that is the one place a readback fence is required.
+		if( HitData )
+		{
+			Commands->WaitForSubmissions();
+			vkDeviceWaitIdle( Device->device );
+		}
+
 		Batch.Pipeline = nullptr;
 		Batch.TextureSet = nullptr;   // [KHG compat] force a rebind of the per-combo set on the next frame's first draw
 
 		if( Samplers->LODBias != LODBias )
 		{
 			// [KHG] idle the GPU before recreating samplers: the just-submitted frame's bindless set still references the old VkSamplers that CreateSceneSamplers frees.
+			Commands->WaitForSubmissions();
 			vkDeviceWaitIdle( Device->device );
 			DescriptorSets->ClearCache();
 			Textures->ClearAllBindlessIndexes();
@@ -1905,9 +1961,102 @@ PresentPushConstants UVulkanRenderDevice::GetPresentPushConstants()
 	return pushconstants;
 }
 
+void UVulkanRenderDevice::RunFXAAPass()
+{
+#if KHG_FXAA
+	FXAAActive = 0;
+	if( !FXAA || !Textures || !Textures->Scene || !Commands || !Framebuffers || !RenderPasses || !DescriptorSets )
+		return;
+
+	auto buffers = Textures->Scene.get();
+	if( !buffers->PPImage[1] || buffers->PPImage[1]->image == VK_NULL_HANDLE ||
+		!Framebuffers->PPImageFB[1] || !RenderPasses->Postprocess.RenderPass ||
+		!RenderPasses->FXAA.Pipeline || !RenderPasses->FXAA.PipelineLayout ||
+		buffers->Width <= 0 || buffers->Height <= 0 )
+	{
+		return;
+	}
+	VulkanDescriptorSet* FXAAInputSet = PresentFromColorBuffer ? DescriptorSets->GetPresentSetColorBuffer() : DescriptorSets->GetPresentSet();
+	if( !FXAAInputSet )
+	{
+		return;
+	}
+	auto cmdbuffer = Commands->GetDrawCommands();
+
+	PipelineBarrier()
+		.AddImage(
+			buffers->PPImage[1].get(),
+			VK_IMAGE_LAYOUT_UNDEFINED,
+			VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			0,
+			VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+		.Execute(cmdbuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+
+	RenderPassBegin()
+		.RenderPass(RenderPasses->Postprocess.RenderPass.get())
+		.Framebuffer(Framebuffers->PPImageFB[1].get())
+		.RenderArea(0, 0, buffers->Width, buffers->Height)
+		.AddClearColor(0.0f, 0.0f, 0.0f, 1.0f)
+		.Execute(cmdbuffer);
+
+	VkViewport viewport = {};
+	viewport.width = (float)buffers->Width;
+	viewport.height = (float)buffers->Height;
+	viewport.minDepth = 0.0f;
+	viewport.maxDepth = 1.0f;
+	VkRect2D scissor = {};
+	scissor.extent.width = (uint32_t)buffers->Width;
+	scissor.extent.height = (uint32_t)buffers->Height;
+	cmdbuffer->setViewport(0, 1, &viewport);
+	cmdbuffer->setScissor(0, 1, &scissor);
+
+	// Quality preset: low = protection-first, high = stronger edge smoothing.
+	float Subpix = (FXAAQuality <= 0) ? 0.0f : (FXAAQuality >= 2 ? 0.6f : 0.35f);
+	float EdgeThreshold = (FXAAQuality <= 0) ? 0.083f : (FXAAQuality >= 2 ? 0.031f : 0.063f);
+	FXAAPushConstants pc = { 1.0f / (float)buffers->Width, 1.0f / (float)buffers->Height, Subpix, EdgeThreshold };
+
+	cmdbuffer->bindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, RenderPasses->FXAA.Pipeline.get());
+	cmdbuffer->bindDescriptorSet(
+		VK_PIPELINE_BIND_POINT_GRAPHICS,
+		RenderPasses->FXAA.PipelineLayout.get(),
+		0,
+		FXAAInputSet);
+	cmdbuffer->pushConstants(
+		RenderPasses->FXAA.PipelineLayout.get(),
+		VK_SHADER_STAGE_FRAGMENT_BIT,
+		0,
+		sizeof(FXAAPushConstants),
+		&pc);
+	cmdbuffer->draw(6, 1, 0, 0);
+	cmdbuffer->endRenderPass();
+
+	PipelineBarrier()
+		.AddImage(
+			buffers->PPImage[1].get(),
+			VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+			VK_ACCESS_SHADER_READ_BIT)
+		.Execute(cmdbuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+	FXAAActive = 1;
+#endif
+}
+
 void UVulkanRenderDevice::DrawPresentTexture( int width, int height )
 {
 	PresentPushConstants pushconstants = GetPresentPushConstants();
+
+	if( !Commands || !Commands->SwapChain || !Framebuffers || !RenderPasses || !RenderPasses->Present.RenderPass || !DescriptorSets || !Viewport || Viewport->SizeX <= 0 || Viewport->SizeY <= 0 )
+	{
+		return;
+	}
+	VulkanImage* PresentImage = Commands->SwapChain->GetImage( Commands->PresentImageIndex );
+	VulkanFramebuffer* PresentFramebuffer = Framebuffers->GetSwapChainFramebuffer();
+	if( !PresentImage || PresentImage->image == VK_NULL_HANDLE || !Commands->SwapChain->GetImageView( Commands->PresentImageIndex ) || !PresentFramebuffer )
+	{
+		return;
+	}
 
 	bool ActiveHdr = (Commands->SwapChain->Format().colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) ? 1 : 0;
 
@@ -1940,25 +2089,38 @@ void UVulkanRenderDevice::DrawPresentTexture( int width, int height )
 
 
 	PipelineBarrier()
-		.AddImage(Commands->SwapChain->GetImage(Commands->PresentImageIndex), VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+		.AddImage(PresentImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
 		.Execute(cmdbuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
 
 	RenderPassBegin()
 		.RenderPass(RenderPasses->Present.RenderPass.get())
-		.Framebuffer(Framebuffers->GetSwapChainFramebuffer())
+		.Framebuffer(PresentFramebuffer)
 		.RenderArea(0, 0, Commands->SwapChain->Width(), Commands->SwapChain->Height())
 		.AddClearColor(0.0f, 0.0f, 0.0f, 1.0f)
 		.Execute(cmdbuffer);
 	cmdbuffer->setViewport(0, 1, &viewport);
 	cmdbuffer->setScissor(0, 1, &scissor);
-	cmdbuffer->bindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, RenderPasses->Present.Pipeline[presentShader].get());
+	VulkanPipeline* presentPipeline = RenderPasses->Present.Pipeline[presentShader].get();
+	VulkanDescriptorSet* presentSet = FXAAActive ? DescriptorSets->GetPresentSetFXAA()
+		: (PresentFromColorBuffer ? DescriptorSets->GetPresentSetColorBuffer() : DescriptorSets->GetPresentSet());
+	if( !presentPipeline || !RenderPasses->Present.PipelineLayout || !presentSet )
+	{
+		debugf( NAME_Warning, "VulkanDrv: present skipped (pipeline/set missing)" );
+		cmdbuffer->endRenderPass();
+		return;
+	}
+	cmdbuffer->bindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, presentPipeline);
 	// [KHG perf] Sample ColorBuffer directly when the blit was skipped (see BlitSceneToPostprocess), else PPImage[0].
-	cmdbuffer->bindDescriptorSet(VK_PIPELINE_BIND_POINT_GRAPHICS, RenderPasses->Present.PipelineLayout.get(), 0, PresentFromColorBuffer ? DescriptorSets->GetPresentSetColorBuffer() : DescriptorSets->GetPresentSet());
+	cmdbuffer->bindDescriptorSet(
+		VK_PIPELINE_BIND_POINT_GRAPHICS,
+		RenderPasses->Present.PipelineLayout.get(),
+		0,
+		presentSet);
 	cmdbuffer->pushConstants(RenderPasses->Present.PipelineLayout.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PresentPushConstants), &pushconstants);
 	cmdbuffer->draw(6, 1, 0, 0);
 	cmdbuffer->endRenderPass();
 
 	PipelineBarrier()
-		.AddImage(Commands->SwapChain->GetImage(Commands->PresentImageIndex), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0)
+		.AddImage(PresentImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0)
 		.Execute(cmdbuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
 }

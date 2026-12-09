@@ -7,6 +7,7 @@
 =============================================================================*/
 
 #include "RenderPrivate.h"
+#include "UnJobs.h"
 
 // Parameters.
 #define SPRITE_PROJECTION_FORWARD 32.f /* Move sprite projection planes forward */
@@ -14,6 +15,62 @@
 /*------------------------------------------------------------------------------
 	Dynamics setup and rendering.
 ------------------------------------------------------------------------------*/
+
+#if KHG_JOBS && !STATS
+// The actor scan only reads the actor table and actor fields and writes three
+// disjoint per-index flag bytes. No allocation, no lists, no UObject mutation.
+struct FKhgActorScanJob
+{
+	FSceneNode*		Frame;
+	AActor*			Exclude;
+	UBOOL			HighDetailActors;
+	BYTE*			Consider;
+	BYTE*			Renderable;
+	BYTE*			MovingBrush;
+	INT				Count;
+};
+static void KhgActorScanRange( INT Begin, INT End, void* User )
+{
+	FKhgActorScanJob* Job = (FKhgActorScanJob*)User;
+	APlayerPawn* Viewer = Job->Frame->Viewport->Actor;
+	for( INT i = Begin; i < End; i++ )
+	{
+		AActor* Actor = Job->Frame->Level->Actors(i);
+		if
+		(	!Actor
+		||	!Actor->IsValidFast()
+		||	!(	!Actor->bHighDetail || Job->HighDetailActors )
+		||	!(	Job->Frame->Recursion != 0 || Actor != Viewer->ViewTarget ) )
+			continue;
+		Job->Consider[i] = 1;
+		if
+		(	(Actor != Job->Exclude)
+		&&	(GIsEditor ? !Actor->bHiddenEd : !Actor->bHidden)
+		&&	(!Actor->bOnlyOwnerSee || (Actor->IsOwnedBy(Viewer) && !Viewer->bBehindView)) )
+		{
+			Job->Renderable[i] = 1;
+			Job->MovingBrush[i] = Actor->IsMovingBrush() ? 1 : 0;
+		}
+	}
+}
+
+// Job payload for the pure part of actor culling: Setup() reads the frame and
+// actor and writes only this sprite's fields, so per-actor slots are disjoint.
+struct FKhgActorCullJob
+{
+	FSceneNode*		Frame;
+	FDynamicSprite** Sprites;
+	BYTE*			Visible;
+	INT				Count;
+};
+static void KhgCullActorRange( INT Begin, INT End, void* User )
+{
+	FKhgActorCullJob* Job = (FKhgActorCullJob*)User;
+	for( INT i = Begin; i < End; i++ )
+		if( Job->Sprites[i] )
+			Job->Visible[i] = Job->Sprites[i]->Setup( Job->Frame ) ? 1 : 0;
+}
+#endif
 
 //
 // Begin filtering dynamic objects through the top of the Bsp.
@@ -28,14 +85,113 @@ void URender::SetupDynamics( FSceneNode* Frame, AActor* Exclude )
 	STAT(uclock(GStat.FilterTime));
 	UBOOL HighDetailActors=Frame->Viewport->RenDev->HighDetailActors;
 
-	// Traverse entire actor list.
+#if KHG_JOBS && !STATS
+	// Bounded-job path: allocate the sprites and register node 0 on the caller,
+	// run the pure per-actor visibility setup on the pool, then attach in the
+	// original actor order so list/light insertion order is unchanged.
+	if( KhgJobsEnabled() && Frame->Level->Num() > 0 )
+	{
+		const INT NumActors = Frame->Level->Num();
+		FDynamicSprite** JobSprites = new(GMem, MEM_Zeroed, NumActors)FDynamicSprite*;
+		BYTE* JobConsider   = new(GMem, MEM_Zeroed, NumActors)BYTE;
+		BYTE* JobRenderable = new(GMem, MEM_Zeroed, NumActors)BYTE;
+		BYTE* JobMoving     = new(GMem, MEM_Zeroed, NumActors)BYTE;
+		BYTE* JobVisible    = new(GMem, MEM_Zeroed, NumActors)BYTE;
+		INT NumSprites = 0;
+
+		// Scan/filter on the pool (actor-table reads only), then allocate the
+		// sprite proxies in actor order on the caller because GDynMem and the
+		// dynamic lists are renderer-owned.
+		FKhgActorScanJob Scan = { Frame, Exclude, HighDetailActors, JobConsider, JobRenderable, JobMoving, NumActors };
+		KhgParallelFor( 0, NumActors, 32, KhgActorScanRange, &Scan );
+
+		for( INT iActor=0; iActor<NumActors; iActor++ )
+		{
+			if( !JobConsider[iActor] )
+				continue;
+			if( JobRenderable[iActor] && !JobMoving[iActor] )
+			{
+				JobSprites[iActor] = new(GDynMem)FDynamicSprite( Frame->Level->Actors(iActor) );
+				NumSprites++;
+			}
+		}
+
+		FKhgActorCullJob Job = { Frame, JobSprites, JobVisible, NumActors };
+		KhgParallelFor( 0, NumActors, 16, KhgCullActorRange, &Job );
+
+		for( INT iActor=0; iActor<NumActors; iActor++ )
+		{
+			if( !JobConsider[iActor] )
+				continue;
+			AActor* Actor = Frame->Level->Actors(iActor);
+
+			if( JobRenderable[iActor] )
+			{
+				if( JobSprites[iActor] )
+				{
+					if( JobVisible[iActor] )
+						JobSprites[iActor]->Attach( Frame );
+				}
+				else if( Frame->Level->BrushTracker )
+				{
+					Frame->Level->BrushTracker->Update( Actor );
+				}
+			}
+
+			if
+			(	(Actor->LightType)
+			&&	(!(Actor->bStatic || Actor->bNoDelete) || Actor->bDynamicLight)
+			&&	(Actor->LightBrightness)
+			&&	(Actor->LightRadius) )
+			{
+				FLOAT MaxRadius = Max( Actor->WorldLightRadius(), Actor->WorldVolumetricRadius() );
+				if( MaxRadius <= 0.0f )
+					continue;   // a zero-radius light cannot reach any node or leaf
+				int i;
+				for( i=0; i<4; i++ )
+					if( Frame->ViewPlanes[i].PlaneDot(Actor->Location) < -MaxRadius )
+						break;
+				if( i==4 )
+				{
+					UBOOL IsVolumetric = Actor->Region.Zone->bFogZone && Actor->VolumeRadius && Actor->VolumeBrightness;
+					for( i=0; IsVolumetric && i<4; i++ )
+						if( Frame->ViewPlanes[i].PlaneDot(Actor->Location) < -Actor->WorldVolumetricRadius() )
+							IsVolumetric = 0;
+					new(GDynMem)FDynamicLight( 0, Actor, IsVolumetric, 0 );
+					STAT(GStat.DynLightActors++);
+				}
+			}
+		}
+
+		// The original FDynamicItem(0) registered node 0 once even when Setup
+		// later rejected the sprite. A dynamic light may already have registered
+		// it during the serial pass, so scan for exactly one entry.
+		if( NumSprites > 0 )
+		{
+			UBOOL Registered = 0;
+			for( INT i=0; i<NumPostDynamics; i++ )
+				if( PostDynamics[i] == &DynamicsCache[0] )
+				{
+					Registered = 1;
+					break;
+				}
+			if( !Registered )
+				PostDynamics[NumPostDynamics++] = &DynamicsCache[0];
+		}
+
+		STAT(uunclock(GStat.FilterTime));
+		return;
+	}
+#endif
+
+	// Serial fallback / debug path: the original loop, unchanged.
 	for( INT iActor=0; iActor<Frame->Level->Num(); iActor++ )
 	{
 		// Add this actor to dynamics if it's renderable.
 		AActor* Actor = Frame->Level->Actors(iActor);
 		if
 		(	Actor
-		&&	(!Actor->bHighDetail || HighDetailActors) 
+		&&	(!Actor->bHighDetail || HighDetailActors)
 		&&	(Frame->Recursion!=0 || Actor!=Frame->Viewport->Actor->ViewTarget) )
 		{
 			if
@@ -61,6 +217,8 @@ void URender::SetupDynamics( FSceneNode* Frame, AActor* Exclude )
 			{
 				// Add the dynamic light.
 				FLOAT MaxRadius = Max( Actor->WorldLightRadius(), Actor->WorldVolumetricRadius() );
+				if( MaxRadius <= 0.0f )
+					continue;   // a zero-radius light cannot reach any node or leaf
 				int i;
 				for( i=0; i<4; i++ )
 					if( Frame->ViewPlanes[i].PlaneDot(Actor->Location) < -MaxRadius )
@@ -102,66 +260,79 @@ FDynamicItem::FDynamicItem( INT iNode )
 FDynamicSprite::FDynamicSprite( FSceneNode* Frame, INT iNode, AActor* InActor )
 :	FDynamicItem	( iNode )
 ,	Actor			( InActor )
+,	NodeIndex		( iNode )
 ,	SpanBuffer		( NULL )
 ,	RenderNext		( NULL )
 ,	Volumetrics		( NULL )
 ,	LeafLights		( NULL )
+,	MeshVerts		( NULL )
+,	MeshVertCount	( 0 )
 {
 	guardSlow(FDynamicSprite::FDynamicSprite);
 
 	if( Setup( Frame ) )
-	{
-		// Add at start of list.
-		FilterNext = GRender->Dynamic( iNode, 0 );
-		GRender->Dynamic( iNode, 0 ) = this;
-
-		// Compute four projection-plane points from sprite extents and viewport.
-		FLOAT FloatX1 = X1; 
-		FLOAT FloatX2 = X2;
-		FLOAT FloatY1 = Y1; 
-		FLOAT FloatY2 = Y2;
-
-		// Move closer to prevent actors from slipping into floor.
-		FLOAT PlaneZRD	= Z * Frame->RProj.Z;
-		FLOAT PlaneX1   = PlaneZRD * (FloatX1 - Frame->FX2);
-		FLOAT PlaneX2   = PlaneZRD * (FloatX2 - Frame->FX2);
-		FLOAT PlaneY1   = PlaneZRD * (FloatY1 - Frame->FY2);
-		FLOAT PlaneY2   = PlaneZRD * (FloatY2 - Frame->FY2);
-
-		// Generate four screen-aligned box vertices.
-		ProxyVerts[0].Point = FVector(PlaneX1, PlaneY1, Z).TransformPointBy( Frame->Uncoords );
-		ProxyVerts[1].Point = FVector(PlaneX2, PlaneY1, Z).TransformPointBy( Frame->Uncoords );
-		ProxyVerts[2].Point = FVector(PlaneX2, PlaneY2, Z).TransformPointBy( Frame->Uncoords );
-		ProxyVerts[3].Point = FVector(PlaneX1, PlaneY2, Z).TransformPointBy( Frame->Uncoords );
-
-		// Screen coords.
-		ProxyVerts[0].ScreenX = FloatX1; ProxyVerts[0].ScreenY = FloatY1;
-		ProxyVerts[1].ScreenX = FloatX2; ProxyVerts[1].ScreenY = FloatY1;
-		ProxyVerts[2].ScreenX = FloatX2; ProxyVerts[2].ScreenY = FloatY2;
-		ProxyVerts[3].ScreenX = FloatX1; ProxyVerts[3].ScreenY = FloatY2;
-
-		// Generate a full rasterization for this box, which we'll filter down the Bsp.
-		//!!inefficient when in box
-		check(Y1>=0);
-		check(Y2<=Frame->Y);
-		check(Y1<Y2);
-		FRasterPoly* Raster = (FRasterPoly *)New<BYTE>(GDynMem,sizeof(FRasterPoly) + (Y2-Y1)*sizeof(FRasterSpan));
-		Raster->StartY	    = Y1;
-		Raster->EndY	    = Y2;
-
-		FRasterSpan* Line = &Raster->Lines[0];
-		for( INT i=Raster->StartY; i<Raster->EndY; i++ )
-		{
-			Line->X[0] = X1;
-			Line->X[1] = X2;
-			Line++;
-		}
-
-		// Add first sprite chunk at end of dynamics list, and cause it to be filtered, since
-		// it's being added at the start.
-		FDynamicChunk* Chunk = new(GDynMem)FDynamicChunk( iNode, this, Raster );
-	}
+		Attach( Frame );
 	STAT(GStat.NumSprites++);
+	unguardSlow;
+}
+
+// Add a sprite whose Setup() has already succeeded. Kept separate from the
+// constructor so the job path can run the pure Setup in parallel and do this
+// GDynMem-allocating attachment serially, in actor order.
+void FDynamicSprite::Attach( FSceneNode* Frame )
+{
+	guardSlow(FDynamicSprite::Attach);
+
+	// Add at start of list.
+	FilterNext = GRender->Dynamic( NodeIndex, 0 );
+	GRender->Dynamic( NodeIndex, 0 ) = this;
+
+	// Compute four projection-plane points from sprite extents and viewport.
+	FLOAT FloatX1 = X1;
+	FLOAT FloatX2 = X2;
+	FLOAT FloatY1 = Y1;
+	FLOAT FloatY2 = Y2;
+
+	// Move closer to prevent actors from slipping into floor.
+	FLOAT PlaneZRD	= Z * Frame->RProj.Z;
+	FLOAT PlaneX1   = PlaneZRD * (FloatX1 - Frame->FX2);
+	FLOAT PlaneX2   = PlaneZRD * (FloatX2 - Frame->FX2);
+	FLOAT PlaneY1   = PlaneZRD * (FloatY1 - Frame->FY2);
+	FLOAT PlaneY2   = PlaneZRD * (FloatY2 - Frame->FY2);
+
+	// Generate four screen-aligned box vertices.
+	ProxyVerts[0].Point = FVector(PlaneX1, PlaneY1, Z).TransformPointBy( Frame->Uncoords );
+	ProxyVerts[1].Point = FVector(PlaneX2, PlaneY1, Z).TransformPointBy( Frame->Uncoords );
+	ProxyVerts[2].Point = FVector(PlaneX2, PlaneY2, Z).TransformPointBy( Frame->Uncoords );
+	ProxyVerts[3].Point = FVector(PlaneX1, PlaneY2, Z).TransformPointBy( Frame->Uncoords );
+
+	// Screen coords.
+	ProxyVerts[0].ScreenX = FloatX1; ProxyVerts[0].ScreenY = FloatY1;
+	ProxyVerts[1].ScreenX = FloatX2; ProxyVerts[1].ScreenY = FloatY1;
+	ProxyVerts[2].ScreenX = FloatX2; ProxyVerts[2].ScreenY = FloatY2;
+	ProxyVerts[3].ScreenX = FloatX1; ProxyVerts[3].ScreenY = FloatY2;
+
+	// Generate a full rasterization for this box, which we'll filter down the Bsp.
+	//!!inefficient when in box
+	check(Y1>=0);
+	check(Y2<=Frame->Y);
+	check(Y1<Y2);
+	FRasterPoly* Raster = (FRasterPoly *)New<BYTE>(GDynMem,sizeof(FRasterPoly) + (Y2-Y1)*sizeof(FRasterSpan));
+	Raster->StartY	    = Y1;
+	Raster->EndY	    = Y2;
+
+	FRasterSpan* Line = &Raster->Lines[0];
+	for( INT i=Raster->StartY; i<Raster->EndY; i++ )
+	{
+		Line->X[0] = X1;
+		Line->X[1] = X2;
+		Line++;
+	}
+
+	// Add first sprite chunk at end of dynamics list, and cause it to be filtered, since
+	// it's being added at the start.
+	FDynamicChunk* Chunk = new(GDynMem)FDynamicChunk( NodeIndex, this, Raster );
+
 	unguardSlow;
 }
 
@@ -237,8 +408,8 @@ UBOOL FDynamicSprite::Setup( FSceneNode* Frame )
 			if( Y1 > Frame->Y )
 				Y1 = Frame->Y;
 		}
-		if( Y2<=0 || Y1>=Frame->Y || Y1>=Y2 )
-			return 0;
+		if( Y2<=0 || Y1>=Frame->Y || Y1>=Y2 || X1>=X2 )
+			return 0;   // zero-area projection cannot cover a pixel
 		return 1;
 	}
 	else if( Actor->DrawType==DT_Mesh )
@@ -261,8 +432,8 @@ UBOOL FDynamicSprite::Setup( FSceneNode* Frame )
 		X2 = ScreenBounds.MaxX;
 		Y1 = ScreenBounds.MinY;
 		Y2 = ScreenBounds.MaxY;
-		if( Y1>=Y2 )
-			return 0;
+		if( Y1>=Y2 || X1>=X2 )
+			return 0;   // zero-area bounds cannot cover a pixel
 
 		return 1;
 	}
@@ -307,11 +478,11 @@ void FDynamicChunk::Filter( UViewport* Viewport, FSceneNode* Frame, INT iNode, I
 		Back   += Dist[i] < -0.01;
 	}
 	if( Front && Back )
-	{	
+	{
 		// Find intersection points.
 		FTransform	Intersect[4];
 		FTransform* I  = &Intersect	         [0];
-		FTransform* V1 = &Sprite->ProxyVerts [3]; 
+		FTransform* V1 = &Sprite->ProxyVerts [3];
 		FTransform* V2 = &Sprite->ProxyVerts [0];
 		FLOAT*      D1 = &Dist			     [3];
 		FLOAT*      D2 = &Dist			     [0];
@@ -321,7 +492,7 @@ void FDynamicChunk::Filter( UViewport* Viewport, FSceneNode* Frame, INT iNode, I
 		for( i=0; i<4; i++ )
 		{
 			if( (*D1)*(*D2) < 0.0 )
-			{	
+			{
 				// At intersection point.
 				FLOAT Alpha = *D1 / (*D1 - *D2);
 				I->ScreenX  = V1->ScreenX + Alpha * (V2->ScreenX - V1->ScreenX);
@@ -416,7 +587,7 @@ void FDynamicChunk::Filter( UViewport* Viewport, FSceneNode* Frame, INT iNode, I
 			INT		FixDX			= FloatFixDX;
 			INT		FixX			= 65536.0 * Intersect[0].ScreenX + FloatFixDX * FloatYAdjust;
 
-			if( Raster->StartY > Y0 ) 
+			if( Raster->StartY > Y0 )
 			{
 				FixX   += (Raster->StartY-Y0) * FixDX;
 				Y0		= Raster->StartY;
@@ -425,7 +596,7 @@ void FDynamicChunk::Filter( UViewport* Viewport, FSceneNode* Frame, INT iNode, I
 			{
 				Y1      = Raster->EndY;
 			}
-			
+
 			FRasterSpan	*SourceLine = &Raster->Lines      [Y0 - Raster->StartY];
 			FRasterSpan	*LeftLine   = &LeftRaster->Lines  [Y0 - LeftRaster->StartY];
 			FRasterSpan	*RightLine  = &RightRaster->Lines [Y0 - RightRaster->StartY];
@@ -698,7 +869,7 @@ void URender::DrawActorSprite( FSceneNode* Frame, FDynamicSprite* Sprite )
 
 	// Draw the actor.
 	if
-	(	(Sprite->Actor->DrawType==DT_Sprite || Sprite->Actor->DrawType==DT_SpriteAnimOnce || (Frame->Viewport->Actor->ShowFlags & SHOW_ActorIcons)) 
+	(	(Sprite->Actor->DrawType==DT_Sprite || Sprite->Actor->DrawType==DT_SpriteAnimOnce || (Frame->Viewport->Actor->ShowFlags & SHOW_ActorIcons))
 	&&	(Sprite->Actor->Texture) )
 	{
 		// Sprite.
@@ -773,7 +944,9 @@ void URender::DrawActorSprite( FSceneNode* Frame, FDynamicSprite* Sprite )
 			Frame->Coords,
 			Sprite->LeafLights,
 			Sprite->Volumetrics,
-			PolyFlags
+			PolyFlags,
+			Sprite->MeshVerts,
+			Sprite->MeshVertCount
 		);
 		extern UBOOL HasSpecialCoords;
 		extern FCoords SpecialCoords;
@@ -796,7 +969,9 @@ void URender::DrawActorSprite( FSceneNode* Frame, FDynamicSprite* Sprite )
 					SpecialCoords / Weapon->Rotation / Weapon->Location,
 					Sprite->LeafLights,
 					Sprite->Volumetrics,
-					GetPolyFlags(Frame,Weapon)
+					GetPolyFlags(Frame,Weapon),
+					NULL,
+					0
 				);
 				Frame->Mirror = Mirror;
 				Exchange( Weapon->ThirdPersonMesh, Weapon->Mesh );

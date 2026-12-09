@@ -39,9 +39,23 @@ class ENGINE_API UModel : public UPrimitive
 	UBOOL					RootOutside;
 	UBOOL					Linked;
 
+	// [KHG] Per-model capabilities for proven occlusion-work skips. Cached on
+	// first render and invalidated by Serialize; non-serialized, save-neutral.
+	enum EKhgModelCaps
+	{
+		KHG_CAP_VALID				= 1,
+		KHG_CAP_SINGLE_ZONE			= 2,
+		KHG_CAP_NO_PORTALS			= 4,
+		KHG_CAP_NO_FOG_ZONES		= 8,
+		KHG_CAP_NO_RENDER_BOUNDS	= 16,
+		KHG_CAP_NO_SKY_ZONES		= 32
+	};
+	DWORD					KhgCaps;
+
 	// Constructors.
 	UModel()
 	: RootOutside(1)
+	, KhgCaps(0)
 	{}
 	UModel( ABrush* Owner, UBOOL InRootOutside=1 );
 
@@ -78,6 +92,7 @@ class ENGINE_API UModel : public UPrimitive
 	void EmptyModel( INT EmptySurfInfo, INT EmptyPolys );
 	void ShrinkModel();
 	UBOOL PotentiallyVisible( INT iLeaf1, INT iLeaf2 );
+	DWORD GetKhgCaps();
 
 	// UModel collision functions.
 	typedef void (*PLANE_FILTER_CALLBACK )(UModel *Model, INT iNode, int Param);

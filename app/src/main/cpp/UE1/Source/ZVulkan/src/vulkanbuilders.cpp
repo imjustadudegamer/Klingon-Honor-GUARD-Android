@@ -1351,7 +1351,7 @@ PipelineBarrier& PipelineBarrier::AddMemory(VkAccessFlags srcAccessMask, VkAcces
 	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 	barrier.srcAccessMask = srcAccessMask;
 	barrier.dstAccessMask = dstAccessMask;
-	memoryBarriers.push_back(barrier);
+	PushMemoryBarrier(barrier);
 	return *this;
 }
 
@@ -1371,17 +1371,21 @@ PipelineBarrier& PipelineBarrier::AddBuffer(VulkanBuffer* buffer, VkDeviceSize o
 	barrier.buffer = buffer->buffer;
 	barrier.offset = offset;
 	barrier.size = size;
-	bufferMemoryBarriers.push_back(barrier);
+	PushBufferBarrier(barrier);
 	return *this;
 }
 
 PipelineBarrier& PipelineBarrier::AddImage(VulkanImage* image, VkImageLayout oldLayout, VkImageLayout newLayout, VkAccessFlags srcAccessMask, VkAccessFlags dstAccessMask, VkImageAspectFlags aspectMask, int baseMipLevel, int levelCount, int baseArrayLayer, int layerCount)
 {
+	if (!image || image->image == VK_NULL_HANDLE)
+		return *this;
 	return AddImage(image->image, oldLayout, newLayout, srcAccessMask, dstAccessMask, aspectMask, baseMipLevel, levelCount, baseArrayLayer, layerCount);
 }
 
 PipelineBarrier& PipelineBarrier::AddImage(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout, VkAccessFlags srcAccessMask, VkAccessFlags dstAccessMask, VkImageAspectFlags aspectMask, int baseMipLevel, int levelCount, int baseArrayLayer, int layerCount)
 {
+	if (image == VK_NULL_HANDLE)
+		return *this;
 	VkImageMemoryBarrier barrier = { };
 	barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 	barrier.srcAccessMask = srcAccessMask;
@@ -1396,7 +1400,7 @@ PipelineBarrier& PipelineBarrier::AddImage(VkImage image, VkImageLayout oldLayou
 	barrier.subresourceRange.levelCount = levelCount;
 	barrier.subresourceRange.baseArrayLayer = baseArrayLayer;
 	barrier.subresourceRange.layerCount = layerCount;
-	imageMemoryBarriers.push_back(barrier);
+	PushImageBarrier(barrier);
 	return *this;
 }
 
@@ -1411,7 +1415,7 @@ PipelineBarrier& PipelineBarrier::AddQueueTransfer(int srcFamily, int dstFamily,
 	barrier.buffer = buffer->buffer;
 	barrier.offset = 0;
 	barrier.size = buffer->size;
-	bufferMemoryBarriers.push_back(barrier);
+	PushBufferBarrier(barrier);
 	return *this;
 }
 
@@ -1429,17 +1433,70 @@ PipelineBarrier& PipelineBarrier::AddQueueTransfer(int srcFamily, int dstFamily,
 	barrier.subresourceRange.levelCount = levelCount;
 	barrier.subresourceRange.baseArrayLayer = 0;
 	barrier.subresourceRange.layerCount = 1;
-	imageMemoryBarriers.push_back(barrier);
+	PushImageBarrier(barrier);
 	return *this;
+}
+
+void PipelineBarrier::PushMemoryBarrier(const VkMemoryBarrier& barrier)
+{
+#if KHG_VK_INLINE_BARRIER
+	if (memoryCount < MaxMemoryBarriers)
+	{
+		memoryInline[memoryCount++] = barrier;
+		return;
+	}
+	if (memoryBarriers.empty())
+		memoryBarriers.assign(memoryInline, memoryInline + MaxMemoryBarriers);
+#endif
+	memoryBarriers.push_back(barrier);
+}
+
+void PipelineBarrier::PushBufferBarrier(const VkBufferMemoryBarrier& barrier)
+{
+#if KHG_VK_INLINE_BARRIER
+	if (bufferCount < MaxBufferBarriers)
+	{
+		bufferInline[bufferCount++] = barrier;
+		return;
+	}
+	if (bufferMemoryBarriers.empty())
+		bufferMemoryBarriers.assign(bufferInline, bufferInline + MaxBufferBarriers);
+#endif
+	bufferMemoryBarriers.push_back(barrier);
+}
+
+void PipelineBarrier::PushImageBarrier(const VkImageMemoryBarrier& barrier)
+{
+#if KHG_VK_INLINE_BARRIER
+	if (imageCount < MaxImageBarriers)
+	{
+		imageInline[imageCount++] = barrier;
+		return;
+	}
+	if (imageMemoryBarriers.empty())
+		imageMemoryBarriers.assign(imageInline, imageInline + MaxImageBarriers);
+#endif
+	imageMemoryBarriers.push_back(barrier);
 }
 
 void PipelineBarrier::Execute(VulkanCommandBuffer* commandBuffer, VkPipelineStageFlags srcStageMask, VkPipelineStageFlags dstStageMask, VkDependencyFlags dependencyFlags)
 {
+#if KHG_VK_INLINE_BARRIER
+	commandBuffer->pipelineBarrier(
+		srcStageMask, dstStageMask, dependencyFlags,
+		(uint32_t)(memoryBarriers.empty() ? memoryCount : memoryBarriers.size()),
+		memoryBarriers.empty() ? memoryInline : memoryBarriers.data(),
+		(uint32_t)(bufferMemoryBarriers.empty() ? bufferCount : bufferMemoryBarriers.size()),
+		bufferMemoryBarriers.empty() ? bufferInline : bufferMemoryBarriers.data(),
+		(uint32_t)(imageMemoryBarriers.empty() ? imageCount : imageMemoryBarriers.size()),
+		imageMemoryBarriers.empty() ? imageInline : imageMemoryBarriers.data());
+#else
 	commandBuffer->pipelineBarrier(
 		srcStageMask, dstStageMask, dependencyFlags,
 		(uint32_t)memoryBarriers.size(), memoryBarriers.data(),
 		(uint32_t)bufferMemoryBarriers.size(), bufferMemoryBarriers.data(),
 		(uint32_t)imageMemoryBarriers.size(), imageMemoryBarriers.data());
+#endif
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -1451,28 +1508,51 @@ QueueSubmit::QueueSubmit()
 
 QueueSubmit& QueueSubmit::AddCommandBuffer(VulkanCommandBuffer* buffer)
 {
+#if KHG_VK_INLINE_SUBMIT
+	if (commandBufferCount >= MaxBuffers) VulkanError("Too many command buffers in QueueSubmit");
+	commandBuffers[commandBufferCount++] = buffer->buffer;
+	submitInfo.pCommandBuffers = commandBuffers;
+	submitInfo.commandBufferCount = (uint32_t)commandBufferCount;
+#else
 	commandBuffers.push_back(buffer->buffer);
 	submitInfo.pCommandBuffers = commandBuffers.data();
 	submitInfo.commandBufferCount = (uint32_t)commandBuffers.size();
+#endif
 	return *this;
 }
 
 QueueSubmit& QueueSubmit::AddWait(VkPipelineStageFlags waitStageMask, VulkanSemaphore* semaphore)
 {
+#if KHG_VK_INLINE_SUBMIT
+	if (waitCount >= MaxWaits) VulkanError("Too many waits in QueueSubmit");
+	waitStages[waitCount] = waitStageMask;
+	waitSemaphores[waitCount++] = semaphore->semaphore;
+	submitInfo.pWaitDstStageMask = waitStages;
+	submitInfo.pWaitSemaphores = waitSemaphores;
+	submitInfo.waitSemaphoreCount = (uint32_t)waitCount;
+#else
 	waitStages.push_back(waitStageMask);
 	waitSemaphores.push_back(semaphore->semaphore);
 
 	submitInfo.pWaitDstStageMask = waitStages.data();
 	submitInfo.pWaitSemaphores = waitSemaphores.data();
 	submitInfo.waitSemaphoreCount = (uint32_t)waitSemaphores.size();
+#endif
 	return *this;
 }
 
 QueueSubmit& QueueSubmit::AddSignal(VulkanSemaphore* semaphore)
 {
+#if KHG_VK_INLINE_SUBMIT
+	if (signalCount >= MaxSignals) VulkanError("Too many signals in QueueSubmit");
+	signalSemaphores[signalCount++] = semaphore->semaphore;
+	submitInfo.pSignalSemaphores = signalSemaphores;
+	submitInfo.signalSemaphoreCount = (uint32_t)signalCount;
+#else
 	signalSemaphores.push_back(semaphore->semaphore);
 	submitInfo.pSignalSemaphores = signalSemaphores.data();
 	submitInfo.signalSemaphoreCount = (uint32_t)signalSemaphores.size();
+#endif
 	return *this;
 }
 
@@ -1496,7 +1576,7 @@ WriteDescriptors& WriteDescriptors::AddBuffer(VulkanDescriptorSet* descriptorSet
 	bufferInfo.offset = offset;
 	bufferInfo.range = range;
 
-	auto extra = std::make_unique<WriteExtra>();
+	auto* extra = NextExtra();
 	extra->bufferInfo = bufferInfo;
 
 	VkWriteDescriptorSet descriptorWrite = {};
@@ -1508,7 +1588,6 @@ WriteDescriptors& WriteDescriptors::AddBuffer(VulkanDescriptorSet* descriptorSet
 	descriptorWrite.descriptorCount = 1;
 	descriptorWrite.pBufferInfo = &extra->bufferInfo;
 	writes.push_back(descriptorWrite);
-	writeExtras.push_back(std::move(extra));
 	return *this;
 }
 
@@ -1518,7 +1597,7 @@ WriteDescriptors& WriteDescriptors::AddStorageImage(VulkanDescriptorSet* descrip
 	imageInfo.imageView = view->view;
 	imageInfo.imageLayout = imageLayout;
 
-	auto extra = std::make_unique<WriteExtra>();
+	auto* extra = NextExtra();
 	extra->imageInfo = imageInfo;
 
 	VkWriteDescriptorSet descriptorWrite = {};
@@ -1530,7 +1609,6 @@ WriteDescriptors& WriteDescriptors::AddStorageImage(VulkanDescriptorSet* descrip
 	descriptorWrite.descriptorCount = 1;
 	descriptorWrite.pImageInfo = &extra->imageInfo;
 	writes.push_back(descriptorWrite);
-	writeExtras.push_back(std::move(extra));
 	return *this;
 }
 
@@ -1546,7 +1624,7 @@ WriteDescriptors& WriteDescriptors::AddCombinedImageSampler(VulkanDescriptorSet*
 	imageInfo.sampler = sampler->sampler;
 	imageInfo.imageLayout = imageLayout;
 
-	auto extra = std::make_unique<WriteExtra>();
+	auto* extra = NextExtra();
 	extra->imageInfo = imageInfo;
 
 	VkWriteDescriptorSet descriptorWrite = {};
@@ -1558,13 +1636,12 @@ WriteDescriptors& WriteDescriptors::AddCombinedImageSampler(VulkanDescriptorSet*
 	descriptorWrite.descriptorCount = 1;
 	descriptorWrite.pImageInfo = &extra->imageInfo;
 	writes.push_back(descriptorWrite);
-	writeExtras.push_back(std::move(extra));
 	return *this;
 }
 
 WriteDescriptors& WriteDescriptors::AddAccelerationStructure(VulkanDescriptorSet* descriptorSet, int binding, VulkanAccelerationStructure* accelStruct)
 {
-	auto extra = std::make_unique<WriteExtra>();
+	auto* extra = NextExtra();
 	extra->accelStruct = {};
 	extra->accelStruct.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
 	extra->accelStruct.accelerationStructureCount = 1;
@@ -1579,7 +1656,6 @@ WriteDescriptors& WriteDescriptors::AddAccelerationStructure(VulkanDescriptorSet
 	descriptorWrite.descriptorCount = 1;
 	descriptorWrite.pNext = &extra->accelStruct;
 	writes.push_back(descriptorWrite);
-	writeExtras.push_back(std::move(extra));
 	return *this;
 }
 

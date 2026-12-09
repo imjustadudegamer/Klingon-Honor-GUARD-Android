@@ -31,6 +31,9 @@
 #include <fcntl.h>
 #include <utime.h>
 #include <sys/time.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <errno.h>
 #ifdef PLATFORM_X86
 #include <cpuid.h>
 #endif
@@ -50,6 +53,7 @@
 
 #include <new>
 #include <memory>
+#include <atomic>
 
 #include "Core.h"
 #if KHG_TARGET_LINUX
@@ -838,6 +842,141 @@ CORE_API DWORD appCycles()
 	return 0;
 #endif
 }
+
+/*-----------------------------------------------------------------------------
+	Per-frame clock cache.
+-----------------------------------------------------------------------------*/
+
+#ifndef KHG_FRAME_CLOCK_CACHE
+#define KHG_FRAME_CLOCK_CACHE 1
+#endif
+
+static DOUBLE GFrameSeconds = 0.0;
+static DWORD  GFrameCycles  = 0;
+static INT    GFrameClockValid = 0;
+
+CORE_API void appUpdateFrameClock()
+{
+#if !KHG_FRAME_CLOCK_CACHE
+	return;
+#endif
+	// One raw counter read; both accessors derive from the same sample so they
+	// cannot disagree, and the DWORD keeps the exact low part appCycles returns.
+#ifdef PLATFORM_MSVC
+	static LARGE_INTEGER ret;
+	QueryPerformanceCounter(&ret);
+	GFrameCycles  = ret.LowPart;
+	GFrameSeconds = (DOUBLE)ret.QuadPart * GSecondsPerCycle;
+#elif defined(PLATFORM_SDL)
+	const Uint64 Counter = SDL_GetPerformanceCounter();
+	GFrameCycles  = (DWORD)Counter;
+	GFrameSeconds = (DOUBLE)Counter * GSecondsPerCycle;
+#else
+	GFrameCycles  = 0;
+	GFrameSeconds = 0.0;
+#endif
+	GFrameClockValid = 1;
+}
+
+CORE_API DOUBLE appFrameSeconds()
+{
+#if KHG_FRAME_CLOCK_CACHE
+	return GFrameClockValid ? GFrameSeconds : appSeconds();
+#else
+	return appSeconds();
+#endif
+}
+
+CORE_API DWORD appFrameCycles()
+{
+#if KHG_FRAME_CLOCK_CACHE
+	return GFrameClockValid ? GFrameCycles : appCycles();
+#else
+	return appCycles();
+#endif
+}
+
+static std::atomic<int> GPresentUsesFIFO { 0 };
+CORE_API void KhgSetPresentUsesFIFO( int UsesFIFO ) { GPresentUsesFIFO.store( UsesFIFO ? 1 : 0, std::memory_order_relaxed ); }
+CORE_API int KhgPresentUsesFIFO() { return GPresentUsesFIFO.load( std::memory_order_relaxed ); }
+
+/*-----------------------------------------------------------------------------
+	[KHG] Frame-pacing clock, deadline wait and present-block accounting.
+
+	KhgMonoUsec is the single clock domain the whole pacer runs in: the budget,
+	the deadline, the spin exit test and the measured period. The kernel arms an
+	hrtimer for the absolute deadline (TIMER_ABSTIME), so a late wake never adds
+	to the next frame's period and EINTR restarts against the same deadline
+	instead of the remaining time.
+-----------------------------------------------------------------------------*/
+
+CORE_API unsigned long long KhgMonoUsec()
+{
+#if defined(PLATFORM_MSVC)
+	static LONGLONG Freq = 0;
+	LARGE_INTEGER Counter;
+	if( !Freq )
+	{
+		LARGE_INTEGER F;
+		QueryPerformanceFrequency( &F );
+		Freq = F.QuadPart ? F.QuadPart : 1;
+	}
+	QueryPerformanceCounter( &Counter );
+	return (unsigned long long)( ( Counter.QuadPart * 1000000ll ) / Freq );
+#else
+	struct timespec Ts;
+	if( clock_gettime( CLOCK_MONOTONIC, &Ts ) != 0 )
+		return 0;
+	return (unsigned long long)Ts.tv_sec * 1000000ull + (unsigned long long)( Ts.tv_nsec / 1000 );
+#endif
+}
+
+CORE_API void KhgSleepUntilUsec( unsigned long long DeadlineUsec )
+{
+	if( !DeadlineUsec )
+		return;
+#if defined(PLATFORM_MSVC)
+	const unsigned long long Now = KhgMonoUsec();
+	if( DeadlineUsec > Now )
+		Sleep( (DWORD)( ( DeadlineUsec - Now + 999ull ) / 1000ull ) );
+#else
+	struct timespec Ts;
+	Ts.tv_sec  = (time_t)( DeadlineUsec / 1000000ull );
+	Ts.tv_nsec = (long)( ( DeadlineUsec % 1000000ull ) * 1000ull );
+	while( clock_nanosleep( CLOCK_MONOTONIC, TIMER_ABSTIME, &Ts, nullptr ) == EINTR )
+	{
+	}
+#endif
+}
+
+CORE_API int KhgSetCurrentThreadNice( int Nice )
+{
+#if defined(__linux__) || defined(__ANDROID__)
+	// PRIO_PROCESS with who = the caller's tid targets THIS thread only. Passing 0
+	// would resolve to the thread-group leader, which is not this thread.
+	const pid_t Tid = (pid_t)syscall( SYS_gettid );
+	if( Tid <= 0 )
+		return 0;
+	return setpriority( PRIO_PROCESS, Tid, Nice ) == 0 ? 1 : 0;
+#else
+	(void)Nice;
+	return 0;
+#endif
+}
+
+static std::atomic<unsigned long long> GPresentBlockAcquireUsec { 0 };
+static std::atomic<unsigned long long> GPresentBlockPresentUsec { 0 };
+CORE_API void KhgPublishPresentBlockUsec( unsigned long long AcquireUsec, unsigned long long PresentUsec )
+{
+	GPresentBlockAcquireUsec.store( AcquireUsec, std::memory_order_relaxed );
+	GPresentBlockPresentUsec.store( PresentUsec, std::memory_order_relaxed );
+}
+CORE_API void KhgPresentBlockUsec( unsigned long long& AcquireUsec, unsigned long long& PresentUsec )
+{
+	AcquireUsec = GPresentBlockAcquireUsec.load( std::memory_order_relaxed );
+	PresentUsec = GPresentBlockPresentUsec.load( std::memory_order_relaxed );
+}
+
 
 CORE_API void appSleep( FLOAT Sec )
 {
